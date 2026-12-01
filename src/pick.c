@@ -991,6 +991,13 @@ static void load_desc_text(int item) {
     else S.descbuf[0] = 0;
 }
 static const char *FROM_NAMES[] = { "tool", "upright", "original" };
+/* the start settings a new folder begins with (the user's pick, 2026-12-01; plan A2: Grid snap + clean-up keeps half
+   the stray pixels away, and the original's small colours kept 9 to 18 points more often). Lanczos stays the standard
+   (shrink_defaults, what --shrinkcheck proves), one click away. */
+static void start_set(ShrinkOpt *o) {
+    shrink_defaults(o);
+    shrink_set(o, "method", M_GRID); shrink_set(o, "orphans", 1); shrink_set(o, "jaggies", 1); shrink_set(o, "accents", 1);
+}
 static void save_from(int item) {
     char p[MAX_PATH]; itemdir(item, p, sizeof p); mkdirs(p); strcat(p, "\\from.txt");
     write_all(p, FROM_NAMES[S.from], strlen(FROM_NAMES[S.from]));
@@ -2447,8 +2454,9 @@ static void settings_panel(struct nk_context *ctx) {
         s_note(ctx, "Helps drawings with loose specks at their edge; it can trim thin tips too.");
     }
     nk_layout_row_dynamic(ctx, 8, 1); nk_spacing(ctx, 1);
-    nk_layout_row_dynamic(ctx, 28, 1);
-    if (button(ctx, "Back to the standard settings", 0, 1)) shrink_defaults(o);
+    nk_layout_row_dynamic(ctx, 28, 2);
+    if (button(ctx, "Back to Lanczos", 0, 1)) shrink_defaults(o);
+    if (button(ctx, "The start settings", 0, 1)) start_set(o);
     shrink_describe(o, d, sizeof d);
     nk_ext_wrap_label(ctx, d, DIM, S.inr);
 }
@@ -3065,6 +3073,7 @@ static void settings(int save) {
     if (!(t = read_all(p, NULL))) {      /* no pick.ini yet: the first one or two models on this computer draw 10 each */
         for (m = 0; m < S.nm; m++) any += S.m[m].ready ? S.m[m].n : 0;
         if (!any) for (m = 0; m < S.nm; m++) if (S.m[m].ready) { S.m[m].n = 10; if (++any == 2) break; }
+        start_set(&S.opt);      /* and the shrink starts from the start settings (only here: a pick.ini keeps its own) */
         return;
     }
     if ((q = strstr(t, "item="))) { int k = atoi(q + 5); for (i = 0; i < S.nlist; i++) if (S.list[i] == k) S.pos = i; }

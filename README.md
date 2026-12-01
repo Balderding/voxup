@@ -216,6 +216,10 @@ option names), or both. Adding a model is a block in models.txt (and a graph fil
 Each model's own licence applies to its files (see their Hugging Face pages, linked in models.txt).
 
 ## Shrink settings
+A new work folder starts with **the start settings**: Grid snap, lone pixels and doubled corners cleaned, and the
+original's small colours kept. **Back to Lanczos** gives the standard pipeline (the one `--shrinkcheck` proves); **The
+start settings** brings the start set back. Settings already saved in pick.ini are never changed.
+
 In pipeline order (`src/shrink.c`, sources in its header):
 - **Size**: 16 x 16, 32 x 32, or any width and height (1 to 128). **Fit**: the original's own box (scaled), the whole
   sprite, or stretched; a margin kept free.
