@@ -600,6 +600,7 @@ static struct {
     ShrinkOpt opt; volatile LONG optgen;        /* the shrink settings (shrink.h) and their generation */
     volatile LONG rs_busy, rs_abort; int tab;   /* the reshaping thread; the right panel: 0 chosen, 1 settings */              /* the models; the one whose prompt is shown */
     volatile LONG dl_busy, dl_stop; int dl_model; volatile LONGLONG dl_done, dl_total; char dl_msg[300];
+    volatile LONG dl_ready;                     /* model + 1 when a Get just finished: the window thread sets its count */
     unsigned char orig[16 * 16 * 4], tool[32 * 32 * 4], up[32 * 32 * 4];
     unsigned char upfit[16 * 16 * 4];           /* the upright picture's box at 16 x 16, in the original's colours */
     unsigned char upfit32[32 * 32 * 4];         /* the same box at 32 x 32, exact (not snapped to the 16 grid; A17) */
@@ -2171,7 +2172,7 @@ static DWORD WINAPI dl_worker(LPVOID arg) {
         r = get_file(&M->f[i]);
     }
     check_ready();
-    if (r == 1) dl_say("%s is ready: set how many pictures it draws, then Draw.", M->name);
+    if (r == 1) { dl_say("%s is ready to draw.", M->name); InterlockedExchange(&S.dl_ready, m + 1); }
     else if (r < 0) dl_say("Stopped getting %s. Get goes on from where it stopped.", M->name);
     InterlockedExchange(&S.dl_busy, 0);
     if (S.wnd) PostMessageA(S.wnd, WM_APP, 0, 0);
@@ -2719,8 +2720,14 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         Round *R = S.nr ? &S.r[S.cur] : NULL; int r, c, kdone = 0, dbl = -1, rclick = -1;
         /* Draw and Stop over the pictures, the status line under them: always in sight */
         { static const float RT[] = { 0.66f, 0.34f }; nk_layout_row(ctx, NK_DYNAMIC, 32, 2, RT); }
-        {   int ready = 0, rec = -1; for (i = 0; i < S.nm; i++) { ready += S.m[i].ready; if (S.m[i].recommended && usable(i) && rec < 0) rec = i; }
-            if (!ready && (rec >= 0 || S.dl_busy)) {    /* no model yet: Get where Draw is, one click (review 3, P3-2) */
+        {   int ready = 0, rec = -1; static int lic_said; for (i = 0; i < S.nm; i++) { ready += S.m[i].ready; if (S.m[i].recommended && usable(i) && rec < 0) rec = i; }
+            if (!S.lic_ask) lic_said = 0;
+            if (!ready && S.lic_ask > 0 && S.lic_ask <= S.nm && !S.dl_busy) {   /* the licence asked: Accept right here (review 4, P3-1) */
+                int mm = S.lic_ask - 1;
+                snprintf(lab, sizeof lab, S.ing >= 360 ? "Accept the licence and get %s" : "Accept and get", S.m[mm].name);
+                if (lic_said != S.lic_ask) { lic_said = S.lic_ask; status("%s's licence is listed on the left (Read opens it). Accept and get starts the download.", S.m[mm].name); }
+                if (button(ctx, lab, 1, 1)) { lic_accept(mm); start_get(mm); }
+            } else if (!ready && (rec >= 0 || S.dl_busy)) {    /* no model yet: Get where Draw is, one click (review 3, P3-2) */
                 if (S.dl_busy) snprintf(lab, sizeof lab, "Getting a model...");
                 else snprintf(lab, sizeof lab, S.ing >= 360 ? "Get %s first (%.1f GB)" : "Get a model", S.m[rec].name, gb(model_missing(rec)));
                 if (button(ctx, lab, 1, !S.dl_busy && !S.lic_ask)) { if (S.fold[0]) fold_set(0, 0); start_get(rec); }
@@ -2975,7 +2982,11 @@ static void settings(int save) {
         write_all(p, b.p, b.n); free(b.p); return;
     }
     for (m = 0; m < S.nm; m++) S.m[m].n = !strcmp(S.m[m].id, "klein") || !strcmp(S.m[m].id, "kontext") ? 10 : 0;
-    if (!(t = read_all(p, NULL))) return;
+    if (!(t = read_all(p, NULL))) {      /* no pick.ini yet: the first one or two models on this computer draw 10 each */
+        for (m = 0; m < S.nm; m++) any += S.m[m].ready ? S.m[m].n : 0;
+        if (!any) for (m = 0; m < S.nm; m++) if (S.m[m].ready) { S.m[m].n = 10; if (++any == 2) break; }
+        return;
+    }
     if ((q = strstr(t, "item="))) { int k = atoi(q + 5); for (i = 0; i < S.nlist; i++) if (S.list[i] == k) S.pos = i; }
     for (m = 0; m < S.nm; m++) {
         char k[40]; snprintf(k, sizeof k, "\nn.%s=", S.m[m].id);
@@ -3269,6 +3280,11 @@ static int gui(int argc, char **argv) {
             TranslateMessage(&msg); DispatchMessageW(&msg); refresh = 1;
         }
         nk_input_end(ctx);
+        {   LONG got = InterlockedExchange(&S.dl_ready, 0);       /* a Get just finished: nothing set to draw -> 10 with it */
+            if (got > 0 && got <= S.nm && S.m[got - 1].ready && round_size() == 0) {
+                S.m[got - 1].n = 10; settings(1);
+                status("%s is ready: Draw makes 10 pictures with it (Space).", S.m[got - 1].name);
+            } }
         GetClientRect(S.wnd, &rc);
         if (shot) { rc.right = W; rc.bottom = H; }
         else { rc.right = (LONG)(rc.right / S.ui); rc.bottom = (LONG)(rc.bottom / S.ui); }     /* logical pixels (B9) */
