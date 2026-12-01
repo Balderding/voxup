@@ -1442,10 +1442,17 @@ static int vk_there(void) {
     }
     return VK_STATE;
 }
+static volatile LONG SD_LOADING;     /* inside sd_ctx_create: it cannot be stopped, so quitting does not wait for it */
+static int TEST_LOADSLEEP;           /* self-test --load-sleep MS: a wait in place of loading (no engine, no GPU) */
 static int sd_load(int model) {
     Model *M = &S.m[model]; sd_ctx_opt_t *o; int i; char v[MAX_PATH + 600]; sd_status_t st;
     if (SDX && SDX_MODEL == model) return 1;
     if (SDX_FAILED == model) return 0;
+    if (TEST_LOADSLEEP) {
+        status("Loading %s (self-test: a %d ms wait in place of the engine)...", M->name, TEST_LOADSLEEP);
+        InterlockedExchange(&SD_LOADING, 1); Sleep((DWORD)TEST_LOADSLEEP); InterlockedExchange(&SD_LOADING, 0);
+        SDX_FAILED = model; return 0;
+    }
     if (!vk_there()) { status("No Vulkan graphics driver found: update the graphics driver to draw with the built-in engine (ComfyUI can still draw)."); SDX_FAILED = model; return 0; }
     sd_unload();
     if (!(o = sd_ctx_opt_create())) return 0;
@@ -1454,7 +1461,7 @@ static int sd_load(int model) {
         if (!sd_set(o, M->sd[i].key, v)) { vlog(VLOG_ERR, "engine", "%s: %s = %s refused: %s", M->id, M->sd[i].key, v, sd_get_last_error()); sd_opt_free(o); return 0; }
     }
     status("Loading %s into the built-in engine...", M->name);
-    st = sd_ctx_create(o, &SDX); sd_opt_free(o);
+    InterlockedExchange(&SD_LOADING, 1); st = sd_ctx_create(o, &SDX); InterlockedExchange(&SD_LOADING, 0); sd_opt_free(o);
     if (st != SD_STATUS_OK || !SDX) { status("The built-in engine could not load %s: %s", M->name, sd_get_last_error()); vlog(VLOG_ERR, "engine", "%s: load failed (%d): %s", M->id, (int)st, sd_get_last_error()); SDX = NULL; SDX_FAILED = model; return 0; }
     SDX_MODEL = model; vlog(VLOG_INFO, "engine", "loaded %s (%s)", M->id, sd_get_model_version_name(SDX));
     return 1;
@@ -3138,7 +3145,7 @@ static float dpi_of(HWND w) {
 }
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
-    int test_accept = 0, test_contrast = 0, test_dpi = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
+    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
     int test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -3147,6 +3154,8 @@ static int gui(int argc, char **argv) {
         for (i = 3; i < argc; i++) {
             if (!strcmp(argv[i], "--draw")) { while (i + 2 < argc && argv[i + 1][0] != '-' && ndraw < 2 * MAXM - 1) { draws[ndraw++] = argv[i + 1]; draws[ndraw++] = argv[i + 2]; i += 2; } }
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
+            else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
+            else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
             else if (!strcmp(argv[i], "--set") && i + 1 < argc && nsets < 64) sets[nsets++] = argv[++i];   /* a shrink setting, key=value */
             else if (!strcmp(argv[i], "--tab") && i + 1 < argc) test_tab = atoi(argv[++i]);                 /* the right panel shown (0-2), over pick.ini's */
             else if (!strcmp(argv[i], "--from") && i + 1 < argc) test_from = argv[++i];               /* tool, upright or original */
@@ -3295,6 +3304,7 @@ static int gui(int argc, char **argv) {
         if (!shot) { static int tm; if (nk_ext_tip_waiting() && !tm) { SetTimer(S.wnd, 7, 100, NULL); tm = 1; } else if (!nk_ext_tip_waiting() && tm) { KillTimer(S.wnd, 7); tm = 0; } }
         nk_gdi_render(nk_rgb(30, 32, 38));
         frames++;
+        if (shot && test_quit_loading && SD_LOADING) { vlog(VLOG_INFO, "selftest", "closing while a model loads"); break; }
         if (shot && !S.busy && !S.dl_busy && !S.rs_busy && !S.qrun && frames > 3) {
             if (ntest_clk) {   /* the mouse as the window gets it: moved there, then the button(s) */
                 static int kc, ph; static const UINT SEQ[4][5] = { { 0 }, { WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, 0 },
@@ -3325,13 +3335,17 @@ static int gui(int argc, char **argv) {
                 save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (%d x %d, panels %d | grid %d columns | %d%s%s)", shot, W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
         }
     }
-    if (S.busy) { InterlockedExchange(&S.stop, 1); for (i = 0; i < 100 && S.busy; i++) Sleep(100); }
+    settings(1);      /* first: saved even when the end below is cut short (review 4, P3-3) */
+    if (S.busy) { InterlockedExchange(&S.stop, 1); for (i = 0; i < 100 && S.busy && !SD_LOADING; i++) Sleep(100); }   /* a model loading cannot stop: no wait */
     stop_reshape();
     if (S.dl_busy) { InterlockedExchange(&S.dl_stop, 1); for (i = 0; i < 300 && S.dl_busy; i++) Sleep(100); }   /* its .part stays: Get goes on */
-    settings(1);
     /* the venv's python.exe starts the real Python as its child: closing the job ends the whole tree at once */
     if (S.comfy) { TerminateProcess(S.comfy, 0); CloseHandle(S.comfy); vlog(VLOG_INFO, "comfy", "stopped the ComfyUI voxup started"); }
     if (S.job) { CloseHandle(S.job); S.job = NULL; }
+    if (S.busy) {     /* still inside the engine (a model loading): end now, never let the C runtime close under it */
+        vlog(VLOG_WARN, "engine", "a model was still loading at the end: voxup ended without waiting (settings were saved)");
+        vlog_close(); TerminateProcess(GetCurrentProcess(), 0);
+    }
     nk_gdifont_del(font); ReleaseDC(S.wnd, dc);
     if (shot) DestroyWindow(S.wnd);
     return 0;
