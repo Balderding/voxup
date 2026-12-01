@@ -121,6 +121,22 @@ sd img sample.method euler
 sd img sample.guidance.txt_cfg 1.0
 sd img sample.flow_shift 3.0
 
+model erniet
+name ERNIE turbo
+licence https://www.apache.org/licenses/LICENSE-2.0 Apache 2.0
+note ERNIE-Image Turbo (Baidu): quick, 8 steps, about 6 s a picture; repaints the item's picture (keeps its pose and size best of the new ones); built-in engine.
+prompt tags
+file diffusion_models ernie-image-turbo-Q8_0.gguf 8694907584 https://huggingface.co/unsloth/ERNIE-Image-Turbo-GGUF/resolve/main/ernie-image-turbo-Q8_0.gguf c90af9c9a2cf6f7d0404c3fb17e84391c59b240362284f702168f8d71cfeba5d
+file text_encoders Ministral-3-3B-Instruct-2512-Q8_0.gguf 3651679520 https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-Q8_0.gguf 920163471715241a9d99367d507e2ad94d1ebc34d0d169d25e5d97a49ec72556
+file vae flux2-vae.safetensors 336213556 https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/main/vae/flux2-vae.safetensors d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5
+sd ctx diffusion_model_path files:diffusion_models/ernie-image-turbo-Q8_0.gguf
+sd ctx llm_path files:text_encoders/Ministral-3-3B-Instruct-2512-Q8_0.gguf
+sd ctx vae_path files:vae/flux2-vae.safetensors
+sd image init
+sd strength 70
+sd img sample.steps 8
+sd img sample.guidance.txt_cfg 1.0
+
 model qwen2511f
 name Qwen Edit fast
 licence https://www.apache.org/licenses/LICENSE-2.0 Apache 2.0
