@@ -292,5 +292,9 @@ On the graphics card it shares, voxup asks a ComfyUI it started to let go of its
 in `src/third_party/VERSIONS.txt`. stable-diffusion.cpp and its ggml (MIT) are linked in by `build.cmd sd`, not kept here. The resampling follows Pillow's and the model graphs follow ComfyUI's workflow
 templates; their notices are in [THIRD_PARTY.md](THIRD_PARTY.md). No AI model is included.
 
+## Licence
+voxup's own code is under the [MIT licence](LICENSE). The third-party code keeps its own notices (above), and each
+model's own licence applies to its files.
+
 ## Credits
 Most of voxup was written by Claude, Anthropic's AI, working on the design with the repository's owner.
