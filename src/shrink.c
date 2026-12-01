@@ -667,8 +667,11 @@ static int wu(const unsigned char *px, int W, int H, int N, int (*pal)[3]) {
 static unsigned char GPAL[256 * 3]; static int GPAL_N;
 void shrink_set_palette(const unsigned char *rgb, int n) { if (n > 256) n = 256; if (n < 0) n = 0; sh_lock(); if (n) memcpy(GPAL, rgb, (size_t)n * 3); GPAL_N = n; sh_unlock(); }
 typedef struct { int lo, hi; } Box;
-static int g_axis;
-static int cmp_axis(const void *a, const void *b) { return ((const int *)a)[g_axis] - ((const int *)b)[g_axis]; }
+/* one comparator per channel: no shared "which axis" variable, so the three shrink threads never race (review 4, P3-2) */
+static int cmp_ax0(const void *a, const void *b) { return ((const int *)a)[0] - ((const int *)b)[0]; }
+static int cmp_ax1(const void *a, const void *b) { return ((const int *)a)[1] - ((const int *)b)[1]; }
+static int cmp_ax2(const void *a, const void *b) { return ((const int *)a)[2] - ((const int *)b)[2]; }
+static int (*const CMP_AXIS[3])(const void *, const void *) = { cmp_ax0, cmp_ax1, cmp_ax2 };
 static int mediancut(const unsigned char *px, int W, int H, int N, int (*pal)[3]) {
     int n = 0, i, j, nb = 1; int (*pts)[3] = xm(sizeof(int[3]) * (size_t)W * H); Box b[64];
     for (i = 0; i < W * H; i++) { const unsigned char *p = px + (size_t)i * 4; if (p[3] >= 128 && (p[0] | p[1] | p[2])) { pts[n][0] = p[0]; pts[n][1] = p[1]; pts[n][2] = p[2]; n++; } }
@@ -680,7 +683,7 @@ static int mediancut(const unsigned char *px, int W, int H, int N, int (*pal)[3]
             for (q = b[i].lo; q < b[i].hi; q++) for (j = 0; j < 3; j++) { if (pts[q][j] < mn[j]) mn[j] = pts[q][j]; if (pts[q][j] > mx[j]) mx[j] = pts[q][j]; }
             for (j = 0; j < 3; j++) if (mx[j] - mn[j] > rng) { rng = mx[j] - mn[j]; bi = i; ax = j; } }
         if (bi < 0 || rng <= 0) break;
-        g_axis = ax; qsort(pts + b[bi].lo, (size_t)(b[bi].hi - b[bi].lo), sizeof pts[0], cmp_axis);
+        qsort(pts + b[bi].lo, (size_t)(b[bi].hi - b[bi].lo), sizeof pts[0], CMP_AXIS[ax]);
         { int mid = (b[bi].lo + b[bi].hi) / 2; b[nb].lo = mid; b[nb].hi = b[bi].hi; b[bi].hi = mid; nb++; }
     }
     for (i = 0; i < nb; i++) { double s[3] = { 0, 0, 0 }; int q; for (q = b[i].lo; q < b[i].hi; q++) for (j = 0; j < 3; j++) s[j] += pts[q][j];
