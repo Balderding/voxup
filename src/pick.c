@@ -733,7 +733,8 @@ static void load_models(void) {
 /* a picture for the window: RGBA w x h, each pixel scale x scale, on the sheets' checker (or as it is when opaque) */
 static HBITMAP mkbmp(const unsigned char *rgba, int w, int h, int scale, int rgb3) {
     BITMAPINFO bi; unsigned char *bits; HBITMAP b; int W, H, x, y, row, q;
-    {   /* the zoom on screen: the largest whole one that fits the picture's box at the window's scale (review 3, P2-2) */
+    if (scale <= 0) scale = 1;      /* 0: already made at screen size (a smooth picture, not pixel art) */
+    else {   /* the zoom on screen: the largest whole one that fits the picture's box at the window's scale (review 3, P2-2) */
         int zs = (int)(scale * (S.ui > 0 ? S.ui : 1.0f) + 0.001f); scale = zs > 0 ? zs : 1; }
     W = w * scale; H = h * scale;
     memset(&bi, 0, sizeof bi);
@@ -1786,7 +1787,8 @@ static void undo_any(void) {
 static const char *undo_what(char *b, size_t n) {
     if (!S.nundo) { b[0] = 0; return b; }
     if (S.undo[S.nundo - 1].kind == 1) snprintf(b, n, "Undo the keep of %03d (Ctrl+Z)", S.undo[S.nundo - 1].item);
-    else if (S.undo[S.nundo - 1].item != S.item && S.undo[S.nundo - 1].own) snprintf(b, n, "Undo %03d's own setting change (go to it)", S.undo[S.nundo - 1].item);
+    else if (!(S.undo[S.nundo - 1].item == S.item || (!S.undo[S.nundo - 1].own && !S.own_opt)))     /* undo_any's own test (review 4, P3-7) */
+        snprintf(b, n, "Undo the setting change on %03d (go to it)", S.undo[S.nundo - 1].item);
     else snprintf(b, n, "Undo the setting change (Ctrl+Z)");
     return b;
 }
@@ -1980,7 +1982,7 @@ static int hotkey(int vk) {
     case VK_SPACE: if (!busy) start_round(); return 1;
     case VK_RETURN: case 'K': if (!ctrl) keep_next(); return 1;
     case VK_DELETE: case 'X': redraw_one(S.sel); return 1;
-    case 'Z': if (ctrl && !busy) undo_any(); return ctrl;
+    case 'Z': if (ctrl && !busy) undo_any(); else if (ctrl && S.nundo) status("Undo after the round is drawn, or Esc to stop it first."); return ctrl;
     case VK_ESCAPE: if (busy && !S.stop) { InterlockedExchange(&S.stop, 1); status("Stopping after this picture...");
 #if SD_BUILT
                         if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);
@@ -2115,7 +2117,8 @@ static int get_file(const MFile *f) {
             {   static wchar_t loc[8192], b[8192]; DWORD ls = sizeof loc;
                 if (hop >= 8 || !WinHttpQueryHeaders(rq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX, loc, &ls, WINHTTP_NO_HEADER_INDEX)) {
                     dl_say("%s: too many redirects, or one with no address (HTTP %lu)", f->name, code); goto done; }
-                if (loc[0] == L'/') { swprintf(b, 8192, L"%ls://%ls:%u%ls", uc.nScheme == INTERNET_SCHEME_HTTPS ? L"https" : L"http", host, (unsigned)uc.nPort, loc); wcsncpy(wu, b, 8191); }
+                if (loc[0] == L'/' && loc[1] == L'/') { swprintf(b, 8192, L"%ls:%ls", uc.nScheme == INTERNET_SCHEME_HTTPS ? L"https" : L"http", loc); wcsncpy(wu, b, 8191); }   /* //host/path: the same scheme (review 4, P3-5) */
+                else if (loc[0] == L'/') { swprintf(b, 8192, L"%ls://%ls:%u%ls", uc.nScheme == INTERNET_SCHEME_HTTPS ? L"https" : L"http", host, (unsigned)uc.nPort, loc); wcsncpy(wu, b, 8191); }
                 else wcsncpy(wu, loc, 8191);
                 wu[8191] = 0;
                 vlog(VLOG_INFO, "get", "%s: redirected (HTTP %lu) to %ls", f->name, code, wu);
@@ -2250,14 +2253,14 @@ static void preview(int r, int i) {
       if (s->res) { int z = 192 / (s->rw > s->rh ? s->rw : s->rh); S.pv_small = mkbmp(s->res, s->rw, s->rh, z < 1 ? 1 : z, 0); S.pv_w = s->rw * (z < 1 ? 1 : z); S.pv_h = s->rh * (z < 1 ? 1 : z); }
       LeaveCriticalSection(&S.cs); }
     shotpath(S.item, &S.r[r].s[i], 0, p, sizeof p);
-    if ((d = stbi_load(p, &w, &h, &n, 3))) {          /* the drawing, 4 x 4 averaged to 192 x 192 (sized to fit) */
-        int o = 192, c; sm = xmalloc((size_t)o * o * 3);
+    if ((d = stbi_load(p, &w, &h, &n, 3))) {          /* the drawing, averaged to its 192 x 192 box at the window's scale (review 4, P3-7) */
+        int o = (int)(192 * (S.ui > 0 ? S.ui : 1.0f) + 0.5f), c; sm = xmalloc((size_t)o * o * 3);
         for (y = 0; y < o; y++) for (x = 0; x < o; x++) for (c = 0; c < 3; c++) {
             int x0 = x * w / o, x1 = (x + 1) * w / o, y0 = y * h / o, y1 = (y + 1) * h / o, u, v; long s = 0, k = 0;
             for (v = y0; v < y1; v++) for (u = x0; u < x1; u++) { s += d[((size_t)v * w + u) * 3 + c]; k++; }
             sm[((size_t)y * o + x) * 3 + c] = (unsigned char)(k ? s / k : 0);
         }
-        S.pv_draw = mkbmp(sm, o, o, 1, 1); free(sm); stbi_image_free(d);
+        S.pv_draw = mkbmp(sm, o, o, 0, 1); free(sm); stbi_image_free(d);
     }
 }
 /* ---------------------------------------------------------------- the shrink settings (shrink.h), in pipeline order */
@@ -2681,10 +2684,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             static char stars[256]; size_t ol = strlen(S.tok), nl; static const int TW[] = { 0, 70 };
             memset(stars, '*', ol); stars[ol] = 0;
             nk_ext_row(ctx, 24, 2, TW);
-            {   static int tok_active; struct nk_window *w = ctx->current; nk_flags ef;
-                if (tok_active && w) { int e = (int)strlen(stars); w->edit.cursor = w->edit.sel_start = w->edit.sel_end = e; }
+            {   static int tok_active; static nk_hash tok_name; struct nk_window *w = ctx->current; nk_flags ef;
+                /* the cursor stays at the end, but only while the box being edited is this one (review 4, P3-6) */
+                if (tok_active && w && w->edit.active && w->edit.name == tok_name) { int e = (int)strlen(stars); w->edit.cursor = w->edit.sel_start = w->edit.sel_end = e; }
                 ef = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, stars, sizeof stars, nk_filter_default);
-                tok_active = (ef & NK_EDIT_ACTIVE) != 0; }
+                tok_active = (ef & NK_EDIT_ACTIVE) != 0; if (tok_active && w) tok_name = w->edit.name; }
             nl = strlen(stars);
             if (nl != ol || strspn(stars, "*") != nl) {    /* rebuilt from the box: a * is the old letter in its turn (review 3, P3-4) */
                 char t[256]; size_t j, k = 0, ns = 0, q = 0;
@@ -2751,19 +2755,19 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
 #endif
         }
         EnterCriticalSection(&S.cs); snprintf(lab, sizeof lab, "%.400s%s", S.status, S.sdstep); LeaveCriticalSection(&S.cs); nk_ext_wrap_label(ctx, lab, GOLD, S.ing);
+        static unsigned prob_h;     /* the hash of the whole logged line shown (S.problem may hold only its start: review 4, P3-4) */
         if (vlog_problems() != S.prob_seen) {
             unsigned hsh = 5381; const char *c; int g, gone = 0; S.prob_seen = vlog_problems();
             for (c = vlog_last(); *c; c++) hsh = hsh * 33 + (unsigned char)*c;
             for (g = 0; g < S.nprob_gone; g++) gone |= S.prob_gone[g] == hsh;
-            if (!gone) snprintf(S.problem, sizeof S.problem, "%s", vlog_last());       /* one clicked away is not shown again */
+            if (!gone) { snprintf(S.problem, sizeof S.problem, "%s", vlog_last()); prob_h = hsh; }      /* one clicked away is not shown again */
         }
         if (S.problem[0]) {     /* every WARN/ERR reaches the user: the last one, its path and reason, until clicked */
             char pl[460]; struct nk_rect pb;
             snprintf(pl, sizeof pl, "Problem: %.400s  (click to clear; all in voxup.log)", S.problem);
             pb = nk_ext_wrap_label(ctx, pl, GOLD, S.ing);
             if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, pb, nk_true)) {
-                unsigned hsh = 5381; const char *c;
-                for (c = S.problem; *c; c++) hsh = hsh * 33 + (unsigned char)*c;
+                unsigned hsh = prob_h;
                 if (S.nprob_gone == 32) { memmove(S.prob_gone, S.prob_gone + 1, sizeof S.prob_gone[0] * 31); S.nprob_gone--; }   /* the oldest goes */
                 S.prob_gone[S.nprob_gone++] = hsh;
                 S.problem[0] = 0; S.prob_gap = pb.h; S.prob_rect = pb;        /* its room stays while the mouse is on it */
