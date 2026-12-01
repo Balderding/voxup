@@ -2934,12 +2934,30 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
     return 1;
 }
 
+/* the window moved to a monitor of another scale: every picture made again at the new whole zoom (review 4, P2-2).
+   The item's pictures from the copies kept in memory, the shots on their next frame, Compare and the preview anew. */
+static void remake_pics(void) {
+    int i, j, tool = S.bm_tool != NULL;
+    if (S.empty) return;
+    if (S.bm_orig) DeleteObject(S.bm_orig); if (S.pv_orig) DeleteObject(S.pv_orig); if (S.bm_mini) DeleteObject(S.bm_mini);
+    if (S.bm_tool) DeleteObject(S.bm_tool); if (S.bm_up) DeleteObject(S.bm_up); if (S.pv_up) DeleteObject(S.pv_up);
+    S.bm_orig = mkbmp(S.orig, 16, 16, 6, 0); S.pv_orig = mkbmp(S.orig, 16, 16, 12, 0); S.bm_mini = mkbmp(S.orig, 16, 16, 2, 0);
+    S.bm_tool = tool ? mkbmp(S.tool, 32, 32, 3, 0) : NULL;
+    S.bm_up = S.has_up ? mkbmp(S.up, 32, 32, 3, 0) : NULL; S.pv_up = S.has_up ? mkbmp(S.up, 32, 32, 6, 0) : NULL;
+    EnterCriticalSection(&S.cs);
+    for (i = 0; i < S.nr; i++) for (j = 0; j < S.r[i].n; j++) S.r[i].s[j].bmgen = S.r[i].s[j].gen - 1;
+    LeaveCriticalSection(&S.cs);
+    S.cmp_for = -1; S.pv_for = -1;
+    vlog(VLOG_INFO, "dpi", "pictures made again at scale %.2f", S.ui);
+}
+static int DPI_REDO;      /* set by WM_DPICHANGED, taken by the window's loop */
+
 static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_DESTROY) { S.wp.length = sizeof S.wp; S.have_wp = GetWindowPlacement(w, &S.wp) != 0; PostQuitMessage(0); return 0; }
     if (m == WM_APP) return 0;
     if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && (S.cur_we || S.drag)) { SetCursor(LoadCursor(NULL, IDC_SIZEWE)); return TRUE; }   /* over a divider */
     if (m == WM_DPICHANGED) {     /* moved to a monitor of another scale (B9) */
-        RECT *r = (RECT *)lp; S.ui = HIWORD(wp) / 96.0f; nk_gdi_set_scale(S.ui);
+        RECT *r = (RECT *)lp; S.ui = HIWORD(wp) / 96.0f; nk_gdi_set_scale(S.ui); DPI_REDO = 1;
         vlog(VLOG_INFO, "dpi", "the window's scale: %.2f (%u DPI)", S.ui, (unsigned)HIWORD(wp));
         SetWindowPos(w, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0;
     }
@@ -3145,7 +3163,7 @@ static float dpi_of(HWND w) {
 }
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
-    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
+    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
     int test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -3156,6 +3174,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
+            else if (!strcmp(argv[i], "--dpi-move") && i + 1 < argc) test_dpi_move = atoi(argv[++i]);   /* moved to a monitor of that DPI */
             else if (!strcmp(argv[i], "--set") && i + 1 < argc && nsets < 64) sets[nsets++] = argv[++i];   /* a shrink setting, key=value */
             else if (!strcmp(argv[i], "--tab") && i + 1 < argc) test_tab = atoi(argv[++i]);                 /* the right panel shown (0-2), over pick.ini's */
             else if (!strcmp(argv[i], "--from") && i + 1 < argc) test_from = argv[++i];               /* tool, upright or original */
@@ -3289,6 +3308,7 @@ static int gui(int argc, char **argv) {
             TranslateMessage(&msg); DispatchMessageW(&msg); refresh = 1;
         }
         nk_input_end(ctx);
+        if (DPI_REDO) { DPI_REDO = 0; remake_pics(); }
         {   LONG got = InterlockedExchange(&S.dl_ready, 0);       /* a Get just finished: nothing set to draw -> 10 with it */
             if (got > 0 && got <= S.nm && S.m[got - 1].ready && round_size() == 0) {
                 S.m[got - 1].n = 10; settings(1);
@@ -3319,6 +3339,9 @@ static int gui(int argc, char **argv) {
                 PostMessageA(S.wnd, (UINT)TEV[kev][0], (WPARAM)TEV[kev][1], MAKELPARAM(TEV[kev][2], TEV[kev][3]));
                 if (TEV[kev][0] == WM_LBUTTONUP) vlog(VLOG_INFO, "selftest", "dragged to %d,%d: panels %d | %d", TEV[kev][2], TEV[kev][3], S.want[0], S.want[1]);
                 kev++; continue; }
+            if (test_dpi_move) {      /* as Windows does when the window moves to another monitor */
+                RECT wr; GetWindowRect(S.wnd, &wr); vlog(VLOG_INFO, "selftest", "moved to a %d DPI monitor", test_dpi_move);
+                SendMessageA(S.wnd, WM_DPICHANGED, MAKEWPARAM(test_dpi_move, test_dpi_move), (LPARAM)&wr); test_dpi_move = 0; frames = 0; continue; }
             if (ntest_keys) { static int kk; PostMessageA(S.wnd, WM_KEYDOWN, (WPARAM)test_keys[kk], 0); vlog(VLOG_INFO, "selftest", "key %d pressed", test_keys[kk]); if (++kk == ntest_keys) ntest_keys = 0; continue; }
             if (test_redraw >= 0 && S.nr) { redraw_one(test_redraw); test_redraw = -1; continue; }
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
