@@ -583,7 +583,7 @@ typedef struct { char dir[32], name[112], url[512], sha[65]; long long size; } M
 typedef struct { char where, key[64], val[600]; } SdLine;
 typedef struct {
     char id[24], name[40], note[240]; int edit; char *graph; MFile f[MAXF]; int nf;
-    char licu[4][200], licn[4][80]; int nlic, gated, recommended;     /* its files' licences (asked once before Get); needs a login; the one to get first */
+    char licu[4][200], licn[4][80]; int nlic, licrev, gated, recommended;     /* its files' licences (asked once before Get; licence_rev N > 1 asks again); needs a login; the one to get first */
     int n, ready; char prompt[4096];
     /* the built-in engine: its lines; how the item's picture goes in (1 a reference picture, 2 the start picture, so
        strength says how much may change); a LoRA (models.txt "sd lora DIR NAME") at lora_w % */
@@ -693,6 +693,7 @@ static void load_models(void) {
         else if (!strcmp(k, "licence") && m->nlic < 4) { char u[200] = ""; int nn = 0; sscanf(v, "%199s %n", u, &nn);
             snprintf(m->licu[m->nlic], sizeof m->licu[0], "%s", u); snprintf(m->licn[m->nlic], sizeof m->licn[0], "%s", nn ? v + nn : u);
             { int j, dup = 0; for (j = 0; j < m->nlic; j++) dup |= !strcmp(m->licn[j], m->licn[m->nlic]); if (!dup) m->nlic++; } }
+        else if (!strcmp(k, "licence_rev")) m->licrev = atoi(v);     /* raised when a licence line gets stricter: asked again */
         else if (!strcmp(k, "gated")) m->gated = 1;
         else if (!strcmp(k, "recommended")) m->recommended = 1;
         else if (!strcmp(k, "prompt")) m->edit = !strcmp(v, "edit") ? 1 : !strcmp(v, "tags") ? 2 : 0;
@@ -2008,17 +2009,22 @@ static double gb(long long n) { return (double)n / 1e9; }
 static void ini_set(const char *key, const char *val);
 /* the licences clicked through (voxup.ini licence_ok = ID,ID,...): Get never downloads a model before that */
 static char LIC_OK[2048];
+static void lic_key(int m, char *k, size_t kn) {      /* ID, or ID:N once a licence got stricter (licence_rev N) */
+    if (S.m[m].licrev > 1) snprintf(k, kn, "%s:%d", S.m[m].id, S.m[m].licrev); else snprintf(k, kn, "%s", S.m[m].id);
+}
 static int lic_ok(int m) {
-    char k[32]; size_t n; const char *q;
+    char k[48]; size_t n; const char *q;
     if (!S.m[m].nlic) return 1;
-    snprintf(k, sizeof k, "%s", S.m[m].id); n = strlen(k);
+    lic_key(m, k, sizeof k); n = strlen(k);
     for (q = LIC_OK; (q = strstr(q, k)); q += n) if ((q == LIC_OK || q[-1] == ',') && (q[n] == ',' || !q[n])) return 1;
     return 0;
 }
 static void lic_accept(int m) {
+    char k[48];
     if (lic_ok(m)) return;
+    lic_key(m, k, sizeof k);
     if (LIC_OK[0]) strncat(LIC_OK, ",", sizeof LIC_OK - strlen(LIC_OK) - 1);
-    strncat(LIC_OK, S.m[m].id, sizeof LIC_OK - strlen(LIC_OK) - 1);
+    strncat(LIC_OK, k, sizeof LIC_OK - strlen(LIC_OK) - 1);
     ini_set("licence_ok", LIC_OK); vlog(VLOG_INFO, "get", "%s: licence accepted", S.m[m].id);
 }
 /* the Hugging Face token: Windows' Credential Manager only (never voxup.ini, never the log) */
