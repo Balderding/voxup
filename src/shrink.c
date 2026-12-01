@@ -62,11 +62,12 @@ static const Key KEYS[] = {
     K(pinholes, 0, 3), K(colours, 0, 7), K(ncol, 2, 32), K(dist, 0, 2), K(dither, 0, 3), K(dither_amt, 0, 100),
     K(black, 0, 128), K(pink, 0, 100), K(peel, 0, 4), K(orphans, 0, 1), K(jaggies, 0, 1), K(edgestray, 0, 1), K(kmpp, 0, 1), K(palid, 0, 5), K(outline, 0, 4), K(othick, 1, 4), K(edge, 0, 1),
     K(flood, 0, 1), K(linear, 0, 1), K(silhouette, 0, 1), K(regions, 0, 1), K(notch, 0, 1), K(blocks, 0, 1),
+    K(accents, 0, 1),
 };
 const char *const SHRINK_KEYS[] = { "size", "cw", "ch", "fit", "margin", "bg_dist", "magenta", "alpha_cut", "contrast", "brightness",
     "saturation", "smooth", "sharpen", "method", "dpid_lambda", "said_gamma", "said_alpha", "said_beta", "sp_m", "sp_iter",
     "pinholes", "colours", "ncol", "dist", "dither", "dither_amt", "black", "pink", "peel", "orphans", "jaggies", "edgestray", "kmpp", "palid", "outline", "othick", "edge",
-    "flood", "linear", "silhouette", "regions", "notch", "blocks", NULL };
+    "flood", "linear", "silhouette", "regions", "notch", "blocks", "accents", NULL };
 int shrink_set(ShrinkOpt *o, const char *key, int v) {
     size_t i;
     for (i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) if (!strcmp(KEYS[i].key, key)) {
@@ -1050,6 +1051,30 @@ int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, 
             free(cp);
             #undef BK
             #undef CO
+        }
+        /* 8f. accents (2026-12-01, plan A2: on 448 + 510 drawings every base kept the original's rare colours 9 to 18
+           points more often, colour match up, shape and outline the same): a colour on 3 or fewer of the original's
+           pixels (not black) that the shrink lost is put back where the original has it, on covered, non-black pixels.
+           Only when the shapes overlap by half or more: below that the drawing's pose is not the original's. */
+        if (o->accents && orig && ow > 0 && oh > 0 && (o->colours == C_ORIGINAL || o->colours == C_SHADES)) {
+            int inter = 0, uni = 0, i, j;
+            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+                int a = out[((size_t)y * W + x) * 4 + 3] > 127, b = orig[((size_t)(y * oh / H) * ow + x * ow / W) * 4 + 3] >= 128;
+                inter += a && b; uni += a || b;
+            }
+            if (uni && inter * 2 >= uni) for (i = 0; i < ow * oh; i++) {
+                const unsigned char *c = orig + (size_t)i * 4; int cnt = 0, first = 1, there = 0;
+                if (c[3] < 128 || !(c[0] | c[1] | c[2])) continue;
+                for (j = 0; j < ow * oh; j++) { const unsigned char *q = orig + (size_t)j * 4;
+                    if (q[3] >= 128 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]) { cnt++; if (j < i) first = 0; } }
+                if (cnt > 3 || !first) continue;          /* a rare colour, each looked at once */
+                for (j = 0; j < W * H && !there; j++) { const unsigned char *q = out + (size_t)j * 4; there = q[3] > 127 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]; }
+                if (there) continue;
+                for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+                    unsigned char *p = out + ((size_t)y * W + x) * 4; const unsigned char *q = orig + ((size_t)(y * oh / H) * ow + x * ow / W) * 4;
+                    if (p[3] > 127 && (p[0] | p[1] | p[2]) && q[3] >= 128 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]) { p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; }
+                }
+            }
         }
         free(on); free(m2); free(pal);
     }

@@ -2383,6 +2383,7 @@ static void settings_panel(struct nk_context *ctx) {
     if (s_section(ctx, "Clean-up", 6)) {
     s_check(ctx, "Lone pixels take their neighbours' colour", &o->orphans);
     s_check(ctx, "Doubled corners in lines off", &o->jaggies);
+    s_check(ctx, "The original's small colours kept", &o->accents);
     }
     if (s_section(ctx, "Outline", 7)) {
     s_combo(ctx, "Outline", OUTL, 5, &o->outline);

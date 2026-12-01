@@ -56,6 +56,10 @@ typedef struct {
                                       covered more than its two neighbours across it) */
     int regions;                   /* colours by region: each patch of like colour takes one palette colour by vote (Lab) */
     int notch, blocks;             /* after the outline: black bites into the body filled; 2 x 2 black blocks broken */
+    /* 2026-12-01, off by default: */
+    int accents;                   /* the original's rare colours (on 3 or fewer of its pixels, not black) put back where
+                                      the original has them when the shrink lost them; only with the original's colours
+                                      and when the shapes overlap by half or more (else the pose differs) */
 } ShrinkOpt;
 
 void shrink_defaults(ShrinkOpt *o);
