@@ -697,7 +697,7 @@ static void load_models(void) {
             { int j, dup = 0; for (j = 0; j < m->nlic; j++) dup |= !strcmp(m->licn[j], m->licn[m->nlic]); if (!dup) m->nlic++; } }
         else if (!strcmp(k, "licence_rev")) m->licrev = atoi(v);     /* raised when a licence line gets stricter: asked again */
         else if (!strcmp(k, "gated")) m->gated = 1;
-        else if (!strcmp(k, "recommended")) m->recommended = 1;
+        else if (!strcmp(k, "recommended")) m->recommended = atoi(v) == 2 ? 2 : 1;      /* 2: the light second offer */
         else if (!strcmp(k, "prompt")) m->edit = !strcmp(v, "edit") ? 1 : !strcmp(v, "tags") ? 2 : 0;
         else if (!strcmp(k, "sd")) {       /* the built-in engine: "sd ctx|img KEY VALUE", "sd image ref|init", "sd strength N", "sd lora DIR NAME N" */
             char w[16] = "", key[64] = "", a[112] = ""; int nn = 0;
@@ -2693,11 +2693,15 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         }
         {   int nc = 0; for (i = 0; i < S.nm; i++) nc += !usable(i);
             if (nc) { snprintf(lab, sizeof lab, "%d more model%s need ComfyUI (set comfy = in voxup.ini to use them)", nc, nc > 1 ? "s" : ""); nk_ext_wrap_label(ctx, lab, DIM, S.inl); } }
-        {   int ready = 0, rec = -1; for (i = 0; i < S.nm; i++) { ready += S.m[i].ready; if (S.m[i].recommended && usable(i) && rec < 0) rec = i; }
+        {   int ready = 0, rec = -1, rec2 = -1; for (i = 0; i < S.nm; i++) { ready += S.m[i].ready;
+                if (S.m[i].recommended == 1 && usable(i) && rec < 0) rec = i; if (S.m[i].recommended == 2 && usable(i) && rec2 < 0) rec2 = i; }
             if (!ready && rec >= 0 && !S.dl_busy && !S.lic_ask) {     /* nothing to draw with yet: one click */
                 nk_ext_wrap_label(ctx, "Get a model first: one click.", GOLD, S.inl);
                 snprintf(lab, sizeof lab, "Get %s (%.1f GB)", S.m[rec].name, gb(model_missing(rec)));
                 nk_layout_row_dynamic(ctx, 36, 1); if (button(ctx, lab, 1, 1)) start_get(rec);
+                if (rec2 >= 0) {      /* the light second offer (the user's pick, 2026-12-01) */
+                    snprintf(lab, sizeof lab, "or the lighter %s (%.1f GB)", S.m[rec2].name, gb(model_missing(rec2)));
+                    nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, lab, 0, 1)) start_get(rec2); }
             }
         }
         for (i = 0; i < S.nm; i++) {
@@ -2773,7 +2777,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         Round *R = S.nr ? &S.r[S.cur] : NULL; int r, c, kdone = 0, dbl = -1, rclick = -1;
         /* Draw and Stop over the pictures, the status line under them: always in sight */
         { static const float RT[] = { 0.66f, 0.34f }; nk_layout_row(ctx, NK_DYNAMIC, 32, 2, RT); }
-        {   int ready = 0, rec = -1; static int lic_said; for (i = 0; i < S.nm; i++) { ready += S.m[i].ready; if (S.m[i].recommended && usable(i) && rec < 0) rec = i; }
+        {   int ready = 0, rec = -1; static int lic_said; for (i = 0; i < S.nm; i++) { ready += S.m[i].ready; if (S.m[i].recommended == 1 && usable(i) && rec < 0) rec = i; }
             if (!S.lic_ask) lic_said = 0;
             if (!ready && S.lic_ask > 0 && S.lic_ask <= S.nm && !S.dl_busy) {   /* the licence asked: Accept right here (review 4, P3-1) */
                 int mm = S.lic_ask - 1;

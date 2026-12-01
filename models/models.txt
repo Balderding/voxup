@@ -4,6 +4,7 @@
 #   note TEXT         shown when the mouse is over it
 #   prompt draw|edit  the standard prompt: "draw" (describe and draw anew; Klein's) or "edit" (an instruction; Kontext's)
 #   recommended       the one "Get a model first" offers
+#   recommended 2     the lighter second one it offers beside it
 #   gated             its files need a Hugging Face login (a token)
 #   file FOLDER NAME BYTES URL [SHA256]   a file it needs, in ComfyUI-Shared\models\FOLDER; got from URL when missing
 #   prompt tags       Stable Diffusion's kind of prompt (short phrases)
@@ -123,6 +124,7 @@ sd img sample.flow_shift 3.0
 
 model erniet
 name ERNIE turbo
+recommended 2
 licence https://www.apache.org/licenses/LICENSE-2.0 Apache 2.0
 note ERNIE-Image Turbo (Baidu): quick, 8 steps, about 6 s a picture; repaints the item's picture (keeps its pose and size best of the new ones); built-in engine.
 prompt tags
