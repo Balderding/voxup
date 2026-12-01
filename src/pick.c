@@ -609,6 +609,7 @@ static struct {
     int up_hand, up_mode, up_style, up_slim;    /* UPM_*, 0 classic / 1 centred, UP_SLIM_* */
     double up_turn; char up_note[80];           /* the turn it was made with; why there is none */
     HBITMAP bm_orig, bm_tool, bm_up, pv_up, pv_draw, pv_small, pv_orig; int pv_for, pv_w, pv_h; LONG pv_gen;
+    int show_flags, pv_nflags;                  /* 6.4: mark lone pixels and uneven steps on the chosen sprite; how many */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
     struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; } undo[64]; int nundo;   /* own: the item's own settings were changed */   /* B5: 1 a keep, 2 the settings before a change */
@@ -731,6 +732,40 @@ static void load_models(void) {
 }
 
 /* a picture for the window: RGBA w x h, each pixel scale x scale, on the sheets' checker (or as it is when opaque) */
+/* 6.4: pixels to mark on a picture (lone pixels, uneven steps on the edge): only to look at, never changed */
+static const unsigned char *MK_FLAGS;       /* w x h, set around one mkbmp call: those pixels get a thin gold frame */
+static int pixel_flags(const unsigned char *rgba, int w, int h, unsigned char *fl) {
+    int x, y, n = 0, pass; memset(fl, 0, (size_t)w * h);
+    #define CV(xx, yy) ((xx) >= 0 && (yy) >= 0 && (xx) < w && (yy) < h && rgba[((size_t)(yy) * w + (xx)) * 4 + 3] > 127)
+    #define SAMEC(a, b) (!memcmp(rgba + (size_t)(a) * 4, rgba + (size_t)(b) * 4, 3))
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {       /* lone: no 4-neighbour of its colour */
+        int k = y * w + x;
+        if (!CV(x, y)) continue;
+        if ((CV(x - 1, y) && SAMEC(k, k - 1)) || (CV(x + 1, y) && SAMEC(k, k + 1)) || (CV(x, y - 1) && SAMEC(k, k - w)) || (CV(x, y + 1) && SAMEC(k, k + w))) continue;
+        fl[k] = 1; n++;
+    }
+    /* uneven steps: along each side of the shape, the edge's step from line to line; a step that differs from equal
+       steps on both sides of it, all one way, the outer ones 2 or more (3, 1, 3 and the like) */
+    for (pass = 0; pass < 4; pass++) {
+        int L = pass < 2 ? h : w, M = pass < 2 ? w : h, i, e[256], st[256];
+        if (L > 256) continue;
+        for (i = 0; i < L; i++) {            /* the edge's place on line i (-1: the line is empty) */
+            int j, f = -1;
+            for (j = 0; j < M && f < 0; j++) { int jj = (pass & 1) ? M - 1 - j : j; if (pass < 2 ? CV(jj, i) : CV(i, jj)) f = jj; }
+            e[i] = f;
+        }
+        for (i = 0; i + 1 < L; i++) st[i] = e[i] >= 0 && e[i + 1] >= 0 ? e[i + 1] - e[i] : 9999;
+        for (i = 1; i + 2 < L; i++) {
+            int a = st[i - 1], b = st[i], c = st[i + 1];
+            if (a == 9999 || b == 9999 || c == 9999 || a != c || b == a || !a || !b) continue;
+            if ((a > 0) != (b > 0) || (a < 0 ? -a : a) < 2) continue;
+            { int px = pass < 2 ? e[i + 1] : i + 1, py = pass < 2 ? i + 1 : e[i + 1]; if (!fl[py * w + px]) { fl[py * w + px] = 1; n++; } }
+        }
+    }
+    #undef CV
+    #undef SAMEC
+    return n;
+}
 static HBITMAP mkbmp(const unsigned char *rgba, int w, int h, int scale, int rgb3) {
     BITMAPINFO bi; unsigned char *bits; HBITMAP b; int W, H, x, y, row, q;
     if (scale <= 0) scale = 1;      /* 0: already made at screen size (a smooth picture, not pixel art) */
@@ -748,6 +783,9 @@ static HBITMAP mkbmp(const unsigned char *rgba, int w, int h, int scale, int rgb
         int a = rgb3 ? 255 : p[3], ck = ((x / q) + (y / q)) & 1, bg[3], c;
         bg[0] = ck ? 58 : 70; bg[1] = ck ? 62 : 74; bg[2] = ck ? 70 : 84;
         for (c = 0; c < 3; c++) bits[(size_t)y * row + x * 3 + (2 - c)] = (unsigned char)((p[c] * a + bg[c] * (255 - a)) / 255);
+        if (MK_FLAGS && scale >= 4 && MK_FLAGS[(size_t)(y / scale) * w + x / scale] && (x % scale == 0 || y % scale == 0 || x % scale == scale - 1 || y % scale == scale - 1)) {
+            unsigned char *o = bits + (size_t)y * row + x * 3; o[2] = 240; o[1] = 196; o[0] = 56;     /* gold (never red, never teal) */
+        }
     }
     return b;
 }
@@ -2250,7 +2288,10 @@ static void preview(int r, int i) {
     if (S.pv_draw) DeleteObject(S.pv_draw); if (S.pv_small) DeleteObject(S.pv_small);
     S.pv_draw = S.pv_small = NULL; S.pv_for = r * 100 + i; S.pv_gen = S.r[r].s[i].gen;
     { Shot *s = &S.r[r].s[i]; EnterCriticalSection(&S.cs);
-      if (s->res) { int z = 192 / (s->rw > s->rh ? s->rw : s->rh); S.pv_small = mkbmp(s->res, s->rw, s->rh, z < 1 ? 1 : z, 0); S.pv_w = s->rw * (z < 1 ? 1 : z); S.pv_h = s->rh * (z < 1 ? 1 : z); }
+      if (s->res) { int z = 192 / (s->rw > s->rh ? s->rw : s->rh); static unsigned char fl[128 * 128];
+        S.pv_nflags = 0;
+        if (S.show_flags && s->rw <= 128 && s->rh <= 128) { S.pv_nflags = pixel_flags(s->res, s->rw, s->rh, fl); MK_FLAGS = fl; }
+        S.pv_small = mkbmp(s->res, s->rw, s->rh, z < 1 ? 1 : z, 0); MK_FLAGS = NULL; S.pv_w = s->rw * (z < 1 ? 1 : z); S.pv_h = s->rh * (z < 1 ? 1 : z); }
       LeaveCriticalSection(&S.cs); }
     shotpath(S.item, &S.r[r].s[i], 0, p, sizeof p);
     if ((d = stbi_load(p, &w, &h, &n, 3))) {          /* the drawing, averaged to its 192 x 192 box at the window's scale (review 4, P3-7) */
@@ -2911,6 +2952,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             snprintf(lab, sizeof lab, "%s seed %u", S.m[s->model].name, s->seed); nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD);
             snprintf(lab, sizeof lab, "As it will be in the game (%d x %d)", s->rw, s->rh); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, (float)(S.pv_h ? S.pv_h : 192), S.pv_w ? S.pv_w : 192, 1); if (S.pv_small) nk_image(ctx, nkimg(S.pv_small, S.pv_w, S.pv_h)); else nk_spacing(ctx, 1);
+            {   int was = S.show_flags;      /* 6.4: its own row, off by default; a look only, the sprite is not changed */
+                s_check(ctx, "Mark lone pixels and uneven steps", &S.show_flags);
+                if (was != S.show_flags) { S.pv_for = -1; settings(1); }
+                if (S.show_flags) { snprintf(lab, sizeof lab, S.pv_nflags ? "%d marked in gold (to look at; nothing is changed)" : "nothing to mark", S.pv_nflags);
+                    nk_layout_row_dynamic(ctx, 18, 1); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM); } }
             {   /* what the model was given: the original, or the upright picture */
                 int up = s->src == FROM_UP && S.pv_up;
                 nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, up ? "The upright picture it was given" : "The original", NK_TEXT_LEFT, DIM);
@@ -3003,7 +3049,7 @@ static void settings(int save) {
         const ShrinkOpt *g = S.own_opt ? &S.gopt : &S.opt;      /* the common settings (an item's own are in its folder) */
         if (S.own_opt) item_opt_save(S.item);
         for (i = 0; SHRINK_KEYS[i]; i++) { int v; shrink_get(g, SHRINK_KEYS[i], &v); snprintf(l, sizeof l, "shrink.%s=%d\r\n", SHRINK_KEYS[i], v); buf_str(&b, l); }
-        snprintf(l, sizeof l, "auto_next=%d\r\ntab=%d\r\nshow_get=%d\r\n", S.auto_next, S.tab, S.show_get); buf_str(&b, l);
+        snprintf(l, sizeof l, "auto_next=%d\r\ntab=%d\r\nshow_get=%d\r\nflags=%d\r\n", S.auto_next, S.tab, S.show_get, S.show_flags); buf_str(&b, l);
         if (S.have_wp) { RECT r = S.wp.rcNormalPosition; snprintf(l, sizeof l, "window=%ld,%ld,%ld,%ld,%d\r\n", r.left, r.top, r.right, r.bottom, S.wp.showCmd == SW_SHOWMAXIMIZED); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) { snprintf(l, sizeof l, "n.%s=%d\r\n", S.m[m].id, S.m[m].n); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) if (S.m[m].sdimage == 2) { snprintf(l, sizeof l, "strength.%s=%d\r\n", S.m[m].id, S.m[m].strength); buf_str(&b, l); }
@@ -3038,6 +3084,7 @@ static void settings(int save) {
     if ((q = strstr(t, "\nauto_next="))) S.auto_next = atoi(q + 11) == 1;
     if ((q = strstr(t, "\ntab="))) S.tab = atoi(q + 5) >= 0 && atoi(q + 5) <= 2 ? atoi(q + 5) : 0;
     if ((q = strstr(t, "\nshow_get="))) S.show_get = atoi(q + 10) == 1;
+    if ((q = strstr(t, "\nflags="))) S.show_flags = atoi(q + 7) == 1;
     if ((q = strstr(t, "\nwindow="))) { long a, b2, c, d; int mx = 0;
         if (sscanf(q + 8, "%ld,%ld,%ld,%ld,%d", &a, &b2, &c, &d, &mx) >= 4 && c - a >= 600 && d - b2 >= 400) {
             memset(&S.wp, 0, sizeof S.wp); S.wp.length = sizeof S.wp; S.wp.rcNormalPosition.left = a; S.wp.rcNormalPosition.top = b2;
