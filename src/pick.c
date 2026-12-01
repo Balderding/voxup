@@ -82,6 +82,7 @@ static const char *std_prompt(int kind) { return kind == 1 ? KONTEXT_T : kind ==
 
 /* ---------------------------------------------------------------- small helpers */
 static char WORK[MAX_PATH];                 /* out\pick beside the exe */
+static int INBOX_ON; static char INBOX_SET[MAX_PATH];    /* the inbox set is shown (Q4); its folder, out\inbox-set */
 static char EXEDIR[MAX_PATH];               /* the folder voxup.exe is in: voxup.ini is there */
 static char MODELS[MAX_PATH];               /* voxup.ini models = (else models beside the exe): models.txt and one ComfyUI graph per model */
 
@@ -1775,6 +1776,11 @@ static void keep(void) {
         if (!stbi_write_png(dst, rw, rh, 4, px, rw * 4)) { vlog(VLOG_ERR, "keep", "could not write %s", dst); ok = 0; }
     }
     free(px);
+    if (INBOX_ON && N_GAME) {     /* the inbox set: the picture's licence beside the kept picture (Q4) */
+        char ls[MAX_PATH], ld[MAX_PATH];
+        snprintf(ls, sizeof ls, "%s\\licences\\%03d.LICENSE.txt", INBOX_SET, S.item); snprintf(ld, sizeof ld, "%s\\%03d.LICENSE.txt", GAMEDIRS[0], S.item);
+        if (exists(ls) && !CopyFileA(ls, ld, FALSE)) vlog(VLOG_WARN, "keep", "could not copy the licence %s to %s: %s", ls, ld, vlog_errno());
+    }
     round_desc(S.item, S.cur, S.m[s->model].id, s->seed, d, sizeof d);
     snprintf(line, sizeof line, "%s  %03d %s  %s seed %u  round %d  %dx%d  shrink: %s  | %s", stamp, S.item, S.name[S.item], S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, d);
     snprintf(dst, sizeof dst, "%s\\keep.txt", WORK); append_line(dst, line);
@@ -2510,6 +2516,100 @@ static void compare_panel(struct nk_context *ctx, Shot *s) {
 /* the lines between the panels (2026-11-22): drag one to make the panels beside it wider or narrower, double-click it
    for its standard place; the widths are kept in pick.ini (split=) and the grid takes what is left */
 static void settings(int save);
+static void scan_items(void);
+/* ---------------------------------------------------------------- the inbox (the user's yes, 2026-12-01, Q4)
+   Pictures sent from pixelhunter land in out\inbox beside the exe (TITLE.png + TITLE.LICENSE.txt). "Take new pictures"
+   copies each 16 x 16 .png into a set of its own, out\inbox-set: sprites\NNN.png (the next free number), names.txt,
+   desc.txt (the title), licences\NNN.LICENSE.txt. The sent files stay where they are; anything else is named in the
+   Problem line once (path and reason). The set has its own work folder and its own kept folder (kept\NNN.png with its
+   licence beside it): the game's folders are never touched while it is shown. */
+static char INBOX_IN[MAX_PATH];
+static struct { char spr[MAX_PATH], names[MAX_PATH], work[MAX_PATH], desc[4][MAX_PATH], gtag[4][16]; const char *gd[4]; int ndesc, ngame; } GAME_PATHS;
+static char INBOX_SPR[MAX_PATH], INBOX_NAMES[MAX_PATH], INBOX_DESC[MAX_PATH], INBOX_KEPT[MAX_PATH], INBOX_WORK[MAX_PATH];
+static void inbox_paths(void) {
+    snprintf(INBOX_IN, MAX_PATH, "%s\\out\\inbox", EXEDIR); snprintf(INBOX_SET, MAX_PATH, "%s\\out\\inbox-set", EXEDIR);
+    snprintf(INBOX_SPR, MAX_PATH, "%s\\sprites", INBOX_SET); snprintf(INBOX_NAMES, MAX_PATH, "%s\\names.txt", INBOX_SET);
+    snprintf(INBOX_DESC, MAX_PATH, "%s\\desc.txt", INBOX_SET); snprintf(INBOX_KEPT, MAX_PATH, "%s\\kept", INBOX_SET);
+    snprintf(INBOX_WORK, MAX_PATH, "%s\\pick", INBOX_SET);
+}
+static int inbox_seen(const char *name) {       /* taken or refused before (imported.txt): never again */
+    char p[MAX_PATH], *t, *l; int r = 0; snprintf(p, sizeof p, "%s\\imported.txt", INBOX_SET);
+    if (!(t = read_all(p, NULL))) return 0;
+    for (l = strtok(t, "\r\n"); l && !r; l = strtok(NULL, "\r\n")) { char *tab = strchr(l, '\t'); if (tab) *tab = 0; r = !_stricmp(l, name); }
+    free(t); return r;
+}
+static int inbox_waiting(void) {      /* sent pictures not taken yet */
+    char pat[MAX_PATH]; WIN32_FIND_DATAA fd; HANDLE h; int n = 0;
+    snprintf(pat, sizeof pat, "%s\\*.*", INBOX_IN);
+    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return 0;
+    do { size_t L = strlen(fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (L > 12 && !_stricmp(fd.cFileName + L - 12, ".LICENSE.txt")) continue;
+        n += !inbox_seen(fd.cFileName); } while (FindNextFileA(h, &fd));
+    FindClose(h); return n;
+}
+static int inbox_take(void) {
+    char pat[MAX_PATH], src[MAX_PATH], dst[MAX_PATH], seenp[MAX_PATH], line[MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h; int taken = 0;
+    mkdirs(INBOX_IN); mkdirs(INBOX_SPR); snprintf(dst, sizeof dst, "%s\\licences", INBOX_SET); mkdirs(dst);
+    snprintf(seenp, sizeof seenp, "%s\\imported.txt", INBOX_SET);
+    snprintf(pat, sizeof pat, "%s\\*.*", INBOX_IN);
+    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return 0;
+    do {
+        size_t L = strlen(fd.cFileName); int w, hh, k; unsigned char *d; char title[200], *dot;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (L > 12 && !_stricmp(fd.cFileName + L - 12, ".LICENSE.txt")) continue;
+        if (inbox_seen(fd.cFileName)) continue;
+        snprintf(src, sizeof src, "%s\\%s", INBOX_IN, fd.cFileName);
+        if (L < 4 || _stricmp(fd.cFileName + L - 4, ".png")) {
+            vlog(VLOG_WARN, "inbox", "%s: not taken: voxup takes .png pictures only", src);
+            snprintf(line, sizeof line, "%s\trefused: not a .png", fd.cFileName); append_line(seenp, line); continue; }
+        if (!(d = load_rgba(src, &w, &hh))) {
+            vlog(VLOG_WARN, "inbox", "%s: not taken: not a picture voxup can read", src);
+            snprintf(line, sizeof line, "%s\trefused: unreadable", fd.cFileName); append_line(seenp, line); continue; }
+        stbi_image_free(d);
+        if (w != 16 || hh != 16) {
+            vlog(VLOG_WARN, "inbox", "%s: not taken: it is %d x %d; the window works with 16 x 16 originals", src, w, hh);
+            snprintf(line, sizeof line, "%s\trefused: %d x %d", fd.cFileName, w, hh); append_line(seenp, line); continue; }
+        for (k = 0; k < 512; k++) { snprintf(dst, sizeof dst, "%s\\%03d.png", INBOX_SPR, k); if (!exists(dst)) break; }
+        if (k == 512) { vlog(VLOG_WARN, "inbox", "%s: not taken: the inbox set is full (512 pictures)", src); break; }
+        if (!CopyFileA(src, dst, TRUE)) { vlog(VLOG_ERR, "inbox", "could not copy %s to %s: %s", src, dst, vlog_errno()); continue; }
+        snprintf(title, sizeof title, "%.*s", (int)(L - 4), fd.cFileName);
+        if ((dot = strrchr(title, '(')) && dot > title && dot[-1] == ' ') dot[-1] = 0;      /* "Title (2)" -> "Title" */
+        snprintf(line, sizeof line, "%d: %s", k, title); append_line(INBOX_NAMES, line);
+        snprintf(line, sizeof line, "%d|%s", k, title); append_line(INBOX_DESC, line);
+        snprintf(src, sizeof src, "%s\\%.*s.LICENSE.txt", INBOX_IN, (int)(L - 4), fd.cFileName);
+        snprintf(dst, sizeof dst, "%s\\licences\\%03d.LICENSE.txt", INBOX_SET, k);
+        if (exists(src) && !CopyFileA(src, dst, FALSE)) vlog(VLOG_WARN, "inbox", "could not copy the licence %s: %s", src, vlog_errno());
+        snprintf(line, sizeof line, "%s\ttaken as %03d", fd.cFileName, k); append_line(seenp, line);
+        vlog(VLOG_INFO, "inbox", "took %s as %03d \"%s\"", fd.cFileName, k, title); taken++;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return taken;
+}
+/* show the inbox set (on) or the game's sprites (off): the folders swapped, the names and items read again */
+static void inbox_show(int on) {
+    int i, k;
+    if (on == INBOX_ON || S.busy) return;
+    settings(1); stop_reshape();
+    if (on) {
+        snprintf(GAME_PATHS.spr, MAX_PATH, "%s", P_SPRITES); snprintf(GAME_PATHS.names, MAX_PATH, "%s", P_NAMES); snprintf(GAME_PATHS.work, MAX_PATH, "%s", WORK);
+        GAME_PATHS.ndesc = N_DESC; for (i = 0; i < 4; i++) { snprintf(GAME_PATHS.desc[i], MAX_PATH, "%s", P_DESC[i]); GAME_PATHS.gd[i] = GAMEDIRS[i]; snprintf(GAME_PATHS.gtag[i], 16, "%s", GAMETAG[i]); }
+        GAME_PATHS.ngame = N_GAME;
+        snprintf(P_SPRITES, MAX_PATH, "%s", INBOX_SPR); snprintf(P_NAMES, MAX_PATH, "%s", INBOX_NAMES); snprintf(WORK, MAX_PATH, "%s", INBOX_WORK);
+        N_DESC = 1; snprintf(P_DESC[0], MAX_PATH, "%s", INBOX_DESC);
+        GAMEDIRS[0] = INBOX_KEPT; N_GAME = 1; snprintf(GAMETAG[0], 16, "kept");
+    } else {
+        snprintf(P_SPRITES, MAX_PATH, "%s", GAME_PATHS.spr); snprintf(P_NAMES, MAX_PATH, "%s", GAME_PATHS.names); snprintf(WORK, MAX_PATH, "%s", GAME_PATHS.work);
+        N_DESC = GAME_PATHS.ndesc; for (i = 0; i < 4; i++) { snprintf(P_DESC[i], MAX_PATH, "%s", GAME_PATHS.desc[i]); GAMEDIRS[i] = GAME_PATHS.gd[i]; snprintf(GAMETAG[i], 16, "%s", GAME_PATHS.gtag[i]); }
+        N_GAME = GAME_PATHS.ngame;
+    }
+    INBOX_ON = on; mkdirs(WORK);
+    for (k = 0; k < 512; k++) { S.name[k][0] = 0; free(S.desc[k]); S.desc[k] = NULL; }
+    load_names(); for (k = 0; k < N_DESC; k++) load_desc(P_DESC[k]);
+    scan_items(); S.pos = 0;
+    if (S.nlist) choose(0);
+    vlog(VLOG_INFO, "inbox", "%s: %d items", on ? "the inbox set shown" : "the game's sprites shown", S.nlist);
+}
 enum { STRIP_W = 30, SPLIT_W = 12, LEFT_MIN = 290, RIGHT_MIN = 290, GRID_MIN = 160, LEFT_DEF = 330, RIGHT_DEF = 330, WIN_MIN_W = 900, WIN_MIN_H = 600 };
 static void split_fit(int avail, int *gw) {     /* the wanted widths fitted into the window: the sides give way, never below their least */
     int l = S.want[0] < LEFT_MIN ? LEFT_MIN : S.want[0], r = S.want[1] < RIGHT_MIN ? RIGHT_MIN : S.want[1], room = avail - GRID_MIN;
@@ -2574,6 +2674,19 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
     nk_layout_row_push(ctx, (float)S.split[0]);
     if (S.fold[0]) fold_strip(ctx, 0);
     else if (nk_group_begin(ctx, "item", NK_WINDOW_BORDER)) {
+        {   /* Q4: which pictures: the game's, or the inbox (pictures sent from pixelhunter); one click each */
+            static DWORD last; static int waiting; static const int TW[] = { 62, 0, 0 };
+            if (GetTickCount() - last > 2000) { last = GetTickCount(); waiting = inbox_waiting(); }
+            nk_ext_row(ctx, 24, 3, TW); nk_label_colored(ctx, "Pictures", NK_TEXT_LEFT, DIM);
+            if (button(ctx, "The game's", !INBOX_ON, !busy)) inbox_show(0);
+            snprintf(lab, sizeof lab, waiting ? "Inbox (%d new)" : "Inbox", waiting);
+            if (button(ctx, lab, INBOX_ON, !busy)) {
+                int got = inbox_take(); char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\000.png", INBOX_SPR);
+                waiting = inbox_waiting();
+                if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
+                else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
+            }
+        }
         {   /* Find: the list, < > and PgUp/PgDn keep to the items that fit; Enter goes to the first */
             struct nk_rect bb; nk_flags ef; char old[48]; snprintf(old, sizeof old, "%s", S.find);
             static const int TW[] = { 22, 36, 0, 64 }; nk_ext_row(ctx, 24, 4, TW);
@@ -3228,7 +3341,7 @@ static float dpi_of(HWND w) {
 }
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
-    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
+    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
     int test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -3239,6 +3352,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
+            else if (!strcmp(argv[i], "--inbox")) test_inbox = 1;                  /* take the sent pictures and show the inbox set */
             else if (!strcmp(argv[i], "--dpi-move") && i + 1 < argc) test_dpi_move = atoi(argv[++i]);   /* moved to a monitor of that DPI */
             else if (!strcmp(argv[i], "--set") && i + 1 < argc && nsets < 64) sets[nsets++] = argv[++i];   /* a shrink setting, key=value */
             else if (!strcmp(argv[i], "--tab") && i + 1 < argc) test_tab = atoi(argv[++i]);                 /* the right panel shown (0-2), over pick.ini's */
@@ -3355,6 +3469,9 @@ static int gui(int argc, char **argv) {
     if (test_contrast) contrast_report(ctx);
     if (test_fold) { int a = 0, b2 = 0; sscanf(test_fold, "%d,%d", &a, &b2); S.fold[0] = a == 1; S.fold[1] = b2 == 1; }
     if (!S.empty) choose(S.pos);
+    inbox_paths();
+    if (shot && test_inbox) {     /* self-test --inbox: take what was sent, then show the inbox set */
+        int got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1); }
     if (test_from) { int f; for (f = 0; f < 3; f++) if (!strcmp(test_from, FROM_NAMES[f]) && (f != FROM_UP || S.has_up)) { S.from = f; load_desc_text(S.item); } }
     if (test_find) { snprintf(S.find, sizeof S.find, "%s", test_find); first_fit(); }
     if (shot && test_get) { if ((k = find_model(test_get)) < 0) vlog(VLOG_ERR, "selftest", "--get: no model \"%s\"", test_get); else start_get(k); }

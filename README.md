@@ -189,6 +189,11 @@ one row (**N more models to get...**). The window comes back where and as big as
 - **Shrink settings** (right panel): every step between the model's drawing and the sprite, below. Changing a setting
   makes the shown round again from the stored drawings, without drawing again. **These settings for this item only**
   keeps them in the item's folder (`shrink.txt`); the other items keep the common ones.
+- **Pictures: The game's / Inbox**: the inbox takes pictures sent from elsewhere (for example a picture-finding tool
+  that saves `TITLE.png` and `TITLE.LICENSE.txt` into `out\inbox` beside voxup.exe). **Inbox** takes each new 16 x 16
+  .png into a set of its own (`out\inbox-set`: numbered sprites, its names, its licences) and shows it; anything else is
+  named in the Problem line with the reason. Keeps go to `out\inbox-set\kept`, each with its licence beside it; the
+  game's folders are never touched while the inbox is shown. **The game's** goes back.
 
 ## The models
 `models/models.txt` lists them. A model can have a ComfyUI API graph `models/ID.json` (written from ComfyUI's own
