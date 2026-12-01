@@ -998,6 +998,7 @@ static const char *FROM_NAMES[] = { "tool", "upright", "original" };
 static void start_set(ShrinkOpt *o) {
     shrink_defaults(o);
     shrink_set(o, "method", M_GRID); shrink_set(o, "orphans", 1); shrink_set(o, "jaggies", 1); shrink_set(o, "accents", 1);
+    shrink_set(o, "othin", 1);    /* the user, 2026-12-01: the outline one pixel thick (thick edge pixels 7-13 % -> 0) */
 }
 static void save_from(int item) {
     char p[MAX_PATH]; itemdir(item, p, sizeof p); mkdirs(p); strcat(p, "\\from.txt");
@@ -2443,7 +2444,8 @@ static void settings_panel(struct nk_context *ctx) {
     s_combo(ctx, "Outline", OUTL, 6, &o->outline);
     s_check(ctx, "Black bites into it filled", &o->notch);
     s_check(ctx, "2 x 2 black blocks broken", &o->blocks);
-    if (o->outline != O_NONE) s_int(ctx, "Thickness", &o->othick, 1, 4, 1);
+    if (o->outline != O_NONE) { s_int(ctx, "Thickness", &o->othick, 1, 4, 1);
+        if (o->othick <= 1) s_check(ctx, "Always one pixel", &o->othin); }
     else s_combo(ctx, "Edge", EDGE, 2, &o->edge);
     }
     if (s_section(ctx, "More methods (tried; not better by default)", 8)) {

@@ -61,6 +61,8 @@ typedef struct {
     int accents;                   /* the original's rare colours (on 3 or fewer of its pixels, not black) put back where
                                       the original has them when the shrink lost them; only with the original's colours
                                       and when the shapes overlap by half or more (else the pose differs) */
+    int othin;                     /* the outline kept one pixel thick: the model's own dark rim inside the added ring
+                                      takes the colour beside it (thickness 1 only) */
 } ShrinkOpt;
 
 void shrink_defaults(ShrinkOpt *o);

@@ -62,12 +62,12 @@ static const Key KEYS[] = {
     K(pinholes, 0, 3), K(colours, 0, 7), K(ncol, 2, 32), K(dist, 0, 2), K(dither, 0, 3), K(dither_amt, 0, 100),
     K(black, 0, 128), K(pink, 0, 100), K(peel, 0, 4), K(orphans, 0, 1), K(jaggies, 0, 1), K(edgestray, 0, 1), K(kmpp, 0, 1), K(palid, 0, 5), K(outline, 0, 5), K(othick, 1, 4), K(edge, 0, 1),
     K(flood, 0, 1), K(linear, 0, 1), K(silhouette, 0, 1), K(regions, 0, 1), K(notch, 0, 1), K(blocks, 0, 1),
-    K(accents, 0, 1),
+    K(accents, 0, 1), K(othin, 0, 1),
 };
 const char *const SHRINK_KEYS[] = { "size", "cw", "ch", "fit", "margin", "bg_dist", "magenta", "alpha_cut", "contrast", "brightness",
     "saturation", "smooth", "sharpen", "method", "dpid_lambda", "said_gamma", "said_alpha", "said_beta", "sp_m", "sp_iter",
     "pinholes", "colours", "ncol", "dist", "dither", "dither_amt", "black", "pink", "peel", "orphans", "jaggies", "edgestray", "kmpp", "palid", "outline", "othick", "edge",
-    "flood", "linear", "silhouette", "regions", "notch", "blocks", "accents", NULL };
+    "flood", "linear", "silhouette", "regions", "notch", "blocks", "accents", "othin", NULL };
 int shrink_set(ShrinkOpt *o, const char *key, int v) {
     size_t i;
     for (i = 0; i < sizeof KEYS / sizeof KEYS[0]; i++) if (!strcmp(KEYS[i].key, key)) {
@@ -1068,6 +1068,38 @@ int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, 
             free(cp);
             #undef BK
             #undef CO
+        }
+        /* 8g. a one-pixel outline (2026-12-01, the user: "the outline is 1 pixel thick"). The edge ring is the covered
+           pixels with a clear 4-neighbour (or on the border). The dark band behind it: covered pixels of the edge
+           pixel's colour joined to it through that colour, at most 3 steps in. The band is refilled from the inside
+           outwards: each pass, a band pixel with body pixels (covered, not edge, not band) among its 8 neighbours takes
+           their commonest colour and becomes body. A band pixel the body never reaches (a thin part) stays. */
+        if (o->othin && outl != O_NONE && o->othick <= 1) {
+            unsigned char *band = xm((size_t)W * H), *cp = xm((size_t)W * H * 4); int step, more = 1;
+            memset(band, 0, (size_t)W * H);
+            for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
+            for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int k = y * W + x;          /* 1 = the edge ring */
+                if (on[k] && (x == 0 || y == 0 || x == W - 1 || y == H - 1 || !on[k - 1] || !on[k + 1] || !on[k - W] || !on[k + W])) band[k] = 1; }
+            for (step = 2; step <= 4; step++)                                              /* 2..4 = the band, by depth */
+                for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+                    static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int k = y * W + x, d;
+                    if (!on[k] || band[k]) continue;
+                    for (d = 0; d < 4; d++) { int kk = (y + D[d][0]) * W + x + D[d][1];
+                        if (band[kk] == step - 1 && !memcmp(out + (size_t)kk * 4, out + (size_t)k * 4, 3)) { band[k] = (unsigned char)step; break; } }
+                }
+            while (more) {
+                more = 0; memcpy(cp, out, (size_t)W * H * 4);
+                for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+                    int k = y * W + x, u, v, cand[8], nc = 0, q, bestn = 0, bi = -1;
+                    if (band[k] < 2) continue;
+                    for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) { int kk = (y + v) * W + x + u;
+                        if ((u || v) && on[kk] && !band[kk]) cand[nc++] = kk; }
+                    for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                    if (bi >= 0) { memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3); band[k] = 255; more = 1; }
+                }
+                for (i = 0; i < W * H; i++) if (band[i] == 255) band[i] = 0;               /* filled this pass: body now */
+            }
+            free(band); free(cp);
         }
         /* 8f. accents (2026-12-01, plan A2: on 448 + 510 drawings every base kept the original's rare colours 9 to 18
            points more often, colour match up, shape and outline the same): a colour on 3 or fewer of the original's
