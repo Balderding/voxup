@@ -2295,7 +2295,7 @@ static void settings_panel(struct nk_context *ctx) {
     static const char *const SIZE[] = { "16 x 16", "32 x 32", "Any size (type it)" }, *const FIT[] = { "The original's box", "The whole sprite", "Stretched to fill" };
     static const char *const SMOOTH[] = { "None", "Median 3 x 3", "Bilateral (keeps edges)" };
     static const char *const DIST[] = { "RGB", "Lab (as seen)", "Weighted RGB" }, *const DITH[] = { "None", "Floyd-Steinberg", "Atkinson", "Ordered (Bayer 4x4)" };
-    static const char *const LINE[] = { "Take it off", "Leave it" }, *const OUTL[] = { "None", "Black", "Black, corners too", "Selective (darker shade)", "Auto (as the original)" };
+    static const char *const LINE[] = { "Take it off", "Leave it" }, *const OUTL[] = { "None", "Black", "Black, corners too", "Selective (darker shade)", "Auto (as the original)", "Selective, the original's colours" };
     static const char *const EDGE[] = { "Rough (as shrunk)", "Smooth (whole pixels)" };
     ShrinkOpt *o = &S.opt; int line = o->peel > 0 ? 0 : 1;
     char d[600];
@@ -2386,7 +2386,7 @@ static void settings_panel(struct nk_context *ctx) {
     s_check(ctx, "The original's small colours kept", &o->accents);
     }
     if (s_section(ctx, "Outline", 7)) {
-    s_combo(ctx, "Outline", OUTL, 5, &o->outline);
+    s_combo(ctx, "Outline", OUTL, 6, &o->outline);
     s_check(ctx, "Black bites into it filled", &o->notch);
     s_check(ctx, "2 x 2 black blocks broken", &o->blocks);
     if (o->outline != O_NONE) s_int(ctx, "Thickness", &o->othick, 1, 4, 1);

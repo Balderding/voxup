@@ -25,7 +25,8 @@ enum { C_ORIGINAL, C_SHADES, C_OWN, C_ASDRAWN, C_KMEANS, C_MEDIANCUT, C_WU, C_PA
 enum { PAL_FILE, PAL_EGA, PAL_PICO8, PAL_GAMEBOY, PAL_C64, PAL_SET, PAL_COUNT };     /* C_PALETTE: which palette (B8) */
 enum { D_RGB, D_LAB, D_REDMEAN };
 enum { DI_NONE, DI_FLOYD, DI_ATKINSON, DI_BAYER };
-enum { O_NONE, O_BLACK4, O_BLACK8, O_SELECTIVE, O_AUTO };   /* O_AUTO: black only when the original has an outline */
+enum { O_NONE, O_BLACK4, O_BLACK8, O_SELECTIVE, O_AUTO, O_SELRAMP };   /* O_AUTO: black only when the original has an outline;
+                                                                          O_SELRAMP: the next darker of the original's own colours */
 
 typedef struct {
     int size, cw, ch;              /* SZ_*; custom width and height (1 to 128) */

@@ -60,7 +60,7 @@ static const Key KEYS[] = {
     K(method, 0, M_COUNT - 1), K(dpid_lambda, 0, 300), K(said_gamma, 0, 400), K(said_alpha, 0, 200), K(said_beta, 0, 200),
     K(sp_m, 1, 100), K(sp_iter, 1, 30),
     K(pinholes, 0, 3), K(colours, 0, 7), K(ncol, 2, 32), K(dist, 0, 2), K(dither, 0, 3), K(dither_amt, 0, 100),
-    K(black, 0, 128), K(pink, 0, 100), K(peel, 0, 4), K(orphans, 0, 1), K(jaggies, 0, 1), K(edgestray, 0, 1), K(kmpp, 0, 1), K(palid, 0, 5), K(outline, 0, 4), K(othick, 1, 4), K(edge, 0, 1),
+    K(black, 0, 128), K(pink, 0, 100), K(peel, 0, 4), K(orphans, 0, 1), K(jaggies, 0, 1), K(edgestray, 0, 1), K(kmpp, 0, 1), K(palid, 0, 5), K(outline, 0, 5), K(othick, 1, 4), K(edge, 0, 1),
     K(flood, 0, 1), K(linear, 0, 1), K(silhouette, 0, 1), K(regions, 0, 1), K(notch, 0, 1), K(blocks, 0, 1),
     K(accents, 0, 1),
 };
@@ -997,6 +997,23 @@ int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, 
                         t = cp + ((size_t)yy * W + xx) * 4; if (t[0] | t[1] | t[2]) cand[nc++] = yy * W + xx; }
                     for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
                     if (bi >= 0) for (c = 0; c < 3; c++) p[c] = (unsigned char)(cp[(size_t)bi * 4 + c] * 45 / 100);
+                } else if (outl == O_SELRAMP) {     /* 6.3: the next darker of the original's own colours (black when none is) */
+                    static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d, bestn = 0, bi = -1, q, cand[4], nc = 0;
+                    for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0]; const unsigned char *t;
+                        if (xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
+                        t = cp + ((size_t)yy * W + xx) * 4; if (t[0] | t[1] | t[2]) cand[nc++] = yy * W + xx; }
+                    for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                    if (bi >= 0 && orig) {
+                        const unsigned char *f = cp + (size_t)bi * 4; int fl = f[0] * 299 + f[1] * 587 + f[2] * 114, j, bd = 0x7fffffff;
+                        int tr = f[0] * 45 / 100, tg = f[1] * 45 / 100, tb = f[2] * 45 / 100;    /* aim: today's darker shade, then */
+                        for (j = 0; j < ow * oh; j++) {                                              /* the nearest original colour darker than the fill */
+                            const unsigned char *g = orig + (size_t)j * 4; int gl, dd;
+                            if (g[3] < 128 || !(g[0] | g[1] | g[2])) continue;
+                            gl = g[0] * 299 + g[1] * 587 + g[2] * 114; if (gl >= fl - 8000) continue;
+                            dd = (g[0] - tr) * (g[0] - tr) * 2 + (g[1] - tg) * (g[1] - tg) * 4 + (g[2] - tb) * (g[2] - tb) * 3;
+                            if (dd < bd) { bd = dd; p[0] = g[0]; p[1] = g[1]; p[2] = g[2]; }
+                        }
+                    }
                 }
             }
             free(cp);
