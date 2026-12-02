@@ -3,6 +3,7 @@
 # (pixelhunter's own verdict, for one); voxup reads only the first two. "(none)" = a licence file with no License line.
 take|CC0
 take|CC0-1.0
+take|CC0 1.0
 take|CC0 Public Domain
 take|CC0 / Public Domain
 take|CC-BY 4.0
