@@ -612,6 +612,7 @@ static struct {
     double up_turn; char up_note[80];           /* the turn it was made with; why there is none */
     HBITMAP bm_orig, bm_tool, bm_up, pv_up, pv_draw, pv_small, pv_orig; int pv_for, pv_w, pv_h; LONG pv_gen;
     int show_flags, pv_nflags;                  /* 6.4: mark lone pixels and uneven steps on the chosen sprite; how many */
+    int keep_indexed;                           /* A2: Keep writes an indexed PNG (pick.ini keep_indexed=1; off by default) */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
     struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; } undo[64]; int nundo;
@@ -1753,7 +1754,65 @@ static void opt_check(void) {
     }
     last_item = S.item; UNDOING = 0;
 }
+/* ---------------------------------------------------------------- A2 (plan 2026-12-01): Keep as an indexed PNG, off by
+   default (the row "Keep writes an indexed PNG", pick.ini keep_indexed=1). Colour type 3, depth 8 only (uwr's png.c reads
+   depth 8 and nothing else). The index order:
+   - index 0 is the clear colour (0,0,0, alpha 0 in tRNS) when the sprite has clear pixels; every clear pixel takes it;
+   - then the palette's own order when the colours come from a palette (a file, or a built-in one);
+   - else the order the colours first appear in the original 16 x 16 (the originals are RGBA, with no stored palette);
+   - then the sprite's other colours, as they first appear.
+   It returns 0, and the RGBA PNG is written as before, on more than 256 colours or a half-clear pixel. */
+unsigned char *stbi_zlib_compress(unsigned char *data, int data_len, int *out_len, int quality);   /* stb_image_write (public domain) */
+static unsigned png_crc(const unsigned char *p, size_t n, unsigned c) {
+    static unsigned T[256]; static int made; size_t i;
+    if (!made) { unsigned k, v; int j; for (k = 0; k < 256; k++) { v = k; for (j = 0; j < 8; j++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1; T[k] = v; } made = 1; }
+    for (i = 0; i < n; i++) c = T[(c ^ p[i]) & 255] ^ (c >> 8);
+    return c;
+}
+static void png_chunk(Buf *b, const char *type, const unsigned char *d, unsigned n) {
+    unsigned char h[8] = { (unsigned char)(n >> 24), (unsigned char)(n >> 16), (unsigned char)(n >> 8), (unsigned char)n, 0, 0, 0, 0 }, t[4]; unsigned c;
+    memcpy(h + 4, type, 4); buf_add(b, h, 8); if (n) buf_add(b, d, n);
+    c = png_crc((const unsigned char *)type, 4, 0xFFFFFFFFu); if (n) c = png_crc(d, n, c); c ^= 0xFFFFFFFFu;
+    t[0] = (unsigned char)(c >> 24); t[1] = (unsigned char)(c >> 16); t[2] = (unsigned char)(c >> 8); t[3] = (unsigned char)c; buf_add(b, t, 4);
+}
+static int png_indexed(const unsigned char *px, int w, int h, Buf *out, int *ncol) {
+    unsigned char pal[256 * 3], order[256 * 3], *raw; int np = 0, no = 0, i, j, clear = 0, zl = 0; unsigned char *z;
+    for (i = 0; i < w * h; i++) { if (px[i * 4 + 3] != 0 && px[i * 4 + 3] != 255) return 0; clear |= px[i * 4 + 3] == 0; }
+    if (clear) { pal[0] = pal[1] = pal[2] = 0; np = 1; }
+    if (S.opt.colours == C_PALETTE && S.opt.palid == PAL_FILE && P_PALETTE[0]) no = pal_file(P_PALETTE, order);
+    else if (S.opt.colours == C_PALETTE && S.opt.palid > PAL_FILE && S.opt.palid < PAL_SET) no = pal_hexlist(PAL_HEX[S.opt.palid], order);
+    else for (i = 0; i < 256; i++) if (S.orig[i * 4 + 3] >= 128) no = pal_add(order, no, S.orig[i * 4], S.orig[i * 4 + 1], S.orig[i * 4 + 2]);
+    for (i = 0; i < no; i++) {          /* the order's colours the sprite uses, in that order */
+        int used = 0; for (j = 0; j < w * h && !used; j++) used = px[j * 4 + 3] && !memcmp(px + j * 4, order + i * 3, 3);
+        if (used) { if (np >= 256) return 0; memcpy(pal + np * 3, order + i * 3, 3); np++; }
+    }
+    for (j = 0; j < w * h; j++) if (px[j * 4 + 3]) {     /* then its other colours */
+        int k, have = 0; for (k = clear; k < np && !have; k++) have = !memcmp(pal + k * 3, px + j * 4, 3);
+        if (!have) { if (np >= 256) return 0; memcpy(pal + np * 3, px + j * 4, 3); np++; }
+    }
+    raw = xmalloc((size_t)(w + 1) * h);
+    for (j = 0; j < h; j++) { raw[(size_t)j * (w + 1)] = 0;     /* filter 0 on every row */
+        for (i = 0; i < w; i++) { const unsigned char *p = px + ((size_t)j * w + i) * 4; int k = 0;
+            if (p[3]) for (k = clear; k < np && memcmp(pal + k * 3, p, 3); k++) ;
+            raw[(size_t)j * (w + 1) + 1 + i] = (unsigned char)k; } }
+    z = stbi_zlib_compress(raw, (w + 1) * h, &zl, 8); free(raw);
+    if (!z) return 0;
+    {   static const unsigned char sig[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
+        unsigned char ih[13] = { (unsigned char)(w >> 24), (unsigned char)(w >> 16), (unsigned char)(w >> 8), (unsigned char)w,
+                                 (unsigned char)(h >> 24), (unsigned char)(h >> 16), (unsigned char)(h >> 8), (unsigned char)h, 8, 3, 0, 0, 0 }, tr = 0;
+        buf_add(out, sig, 8); png_chunk(out, "IHDR", ih, 13); png_chunk(out, "PLTE", pal, (unsigned)np * 3);
+        if (clear) png_chunk(out, "tRNS", &tr, 1);      /* index 0 clear; the others opaque */
+        png_chunk(out, "IDAT", z, (unsigned)zl); png_chunk(out, "IEND", NULL, 0);
+    }
+    free(z); *ncol = np; return 1;
+}
+/* the kept picture written as the settings say: indexed when wanted and possible, else RGBA (as before A2) */
+static int keep_write(const char *dst, const unsigned char *px, int rw, int rh, const Buf *ix) {
+    if (ix && ix->n) return write_all(dst, ix->p, ix->n);
+    return stbi_write_png(dst, rw, rh, 4, px, rw * 4);
+}
 static void keep(void) {
+    Buf ix = { 0 }; int ixn = 0; const char *ixnote = "";
     Shot *s; char dst[MAX_PATH], bk[MAX_PATH], line[6000], d[4096], stamp[32], how[600]; int i, ok = 1, rw, rh; unsigned char *px; time_t t = time(NULL); struct tm *tm = localtime(&t);
     if (S.sel < 0 || S.cur >= S.nr || S.sel >= S.r[S.cur].n) return;
     s = &S.r[S.cur].s[S.sel];
@@ -1775,13 +1834,18 @@ static void keep(void) {
     if (!s->res) return;
     EnterCriticalSection(&S.cs); rw = s->rw; rh = s->rh; px = xmalloc((size_t)rw * rh * 4); memcpy(px, s->res, (size_t)rw * rh * 4); LeaveCriticalSection(&S.cs);
     shrink_describe(&S.opt, how, sizeof how);
+    if (S.keep_indexed) {      /* A2: decided once, before any folder is written, so every folder gets the same file */
+        if (png_indexed(px, rw, rh, &ix, &ixn)) snprintf(how + strlen(how), sizeof how - strlen(how), " | indexed PNG, %d colours", ixn);
+        else { free(ix.p); memset(&ix, 0, sizeof ix); ixnote = " (RGBA: it has more than 256 colours or half-clear pixels, too many for an indexed PNG)";
+               vlog(VLOG_WARN, "keep", "%03d: written as RGBA, not indexed: more than 256 colours or half-clear pixels", S.item); }
+    }
     if (rw > GAME_MAX || rh > GAME_MAX || !N_GAME) {    /* bigger than the game takes (voxup.ini game_max), or no game folder: WORK\export */
         snprintf(dst, sizeof dst, "%s\\export", WORK); mkdirs(dst);
         snprintf(dst + strlen(dst), sizeof dst - strlen(dst), "\\%03d_%dx%d_%s_s%u.png", S.item, rw, rh, S.m[s->model].id, s->seed);
-        if (!stbi_write_png(dst, rw, rh, 4, px, rw * 4)) { vlog(VLOG_ERR, "keep", "could not write %s", dst); ok = 0; }
-        else if (N_GAME) status("%d x %d is bigger than the game takes (%d x %d): saved as %s", rw, rh, GAME_MAX, GAME_MAX, dst);
-        else status("Saved as %s (voxup.ini has no game = folder)", dst);
-        free(px);
+        if (!keep_write(dst, px, rw, rh, &ix)) { vlog(VLOG_ERR, "keep", "could not write %s", dst); ok = 0; }
+        else if (N_GAME) status("%d x %d is bigger than the game takes (%d x %d): saved as %s%s", rw, rh, GAME_MAX, GAME_MAX, dst, ixnote);
+        else status("Saved as %s (voxup.ini has no game = folder)%s", dst, ixnote);
+        free(px); free(ix.p);
         round_desc(S.item, S.cur, S.m[s->model].id, s->seed, d, sizeof d);
         snprintf(line, sizeof line, "%s  %03d %s  %s seed %u  round %d  %dx%d  shrink: %s  EXPORT %s  | %s", stamp, S.item, S.name[S.item], S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, dst, d);
         snprintf(bk, sizeof bk, "%s\\keep.txt", WORK); append_line(bk, line);
@@ -1795,9 +1859,9 @@ static void keep(void) {
             snprintf(bk + strlen(bk), sizeof bk - strlen(bk), "\\%03d.png", S.item);
             if (!CopyFileA(dst, bk, FALSE)) { vlog(VLOG_ERR, "keep", "could not back up %s to %s: %s", dst, bk, vlog_errno()); ok = 0; continue; }
         } else mkdirs(GAMEDIRS[i]);
-        if (!stbi_write_png(dst, rw, rh, 4, px, rw * 4)) { vlog(VLOG_ERR, "keep", "could not write %s", dst); ok = 0; }
+        if (!keep_write(dst, px, rw, rh, &ix)) { vlog(VLOG_ERR, "keep", "could not write %s", dst); ok = 0; }
     }
-    free(px);
+    free(px); free(ix.p);
     if (INBOX_ON && N_GAME) {     /* the inbox set: the picture's licence beside the kept picture (Q4) */
         char ls[MAX_PATH], ld[MAX_PATH];
         snprintf(ls, sizeof ls, "%s\\licences\\%03d.LICENSE.txt", INBOX_SET, S.item); snprintf(ld, sizeof ld, "%s\\%03d.LICENSE.txt", GAMEDIRS[0], S.item);
@@ -1813,7 +1877,7 @@ static void keep(void) {
     {   int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
         u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; }
     S.nkeeps++;
-    if (ok) status("Kept %s seed %u as %03d's new picture (%s%s).", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "");
+    if (ok) status("Kept %s seed %u as %03d's new picture (%s%s)%s.", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "", ixnote);
     else status("Keep failed for part of it: %s", vlog_last());
 }
 /* the last keep taken back: each game folder gets its picture from before (backup\STAMP); where there was none, the
@@ -3162,10 +3226,12 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_draw) nk_image(ctx, nkimg(S.pv_draw, 192, 192));
             if (S.nundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
             s_check(ctx, "After Keep: the next new item", &S.auto_next);
+            { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); }
         } else {
             nk_label_colored(ctx, "Click a picture to choose it (or the arrow keys).", NK_TEXT_LEFT, DIM);
             if (S.nundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
             s_check(ctx, "After Keep: the next new item", &S.auto_next); nk_layout_row_dynamic(ctx, 20, 1);
+            { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); nk_layout_row_dynamic(ctx, 20, 1); }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The original", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_orig) nk_image(ctx, nkimg(S.pv_orig, 192, 192));
         }
@@ -3246,6 +3312,7 @@ static void settings(int save) {
         if (S.own_opt) item_opt_save(S.item);
         for (i = 0; SHRINK_KEYS[i]; i++) { int v; shrink_get(g, SHRINK_KEYS[i], &v); snprintf(l, sizeof l, "shrink.%s=%d\r\n", SHRINK_KEYS[i], v); buf_str(&b, l); }
         snprintf(l, sizeof l, "auto_next=%d\r\ntab=%d\r\nshow_get=%d\r\nflags=%d\r\n", S.auto_next, S.tab, S.show_get, S.show_flags); buf_str(&b, l);
+        if (S.keep_indexed) buf_str(&b, "keep_indexed=1\r\n");     /* written only when on: pick.ini stays as before A2 otherwise */
         if (S.have_wp) { RECT r = S.wp.rcNormalPosition; snprintf(l, sizeof l, "window=%ld,%ld,%ld,%ld,%d\r\n", r.left, r.top, r.right, r.bottom, S.wp.showCmd == SW_SHOWMAXIMIZED); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) { snprintf(l, sizeof l, "n.%s=%d\r\n", S.m[m].id, S.m[m].n); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) if (S.m[m].sdimage == 2) { snprintf(l, sizeof l, "strength.%s=%d\r\n", S.m[m].id, S.m[m].strength); buf_str(&b, l); }
@@ -3282,6 +3349,7 @@ static void settings(int save) {
     if ((q = strstr(t, "\ntab="))) S.tab = atoi(q + 5) >= 0 && atoi(q + 5) <= 2 ? atoi(q + 5) : 0;
     if ((q = strstr(t, "\nshow_get="))) S.show_get = atoi(q + 10) == 1;
     if ((q = strstr(t, "\nflags="))) S.show_flags = atoi(q + 7) == 1;
+    S.keep_indexed = (q = strstr(t, "\nkeep_indexed=")) && atoi(q + 14) == 1;
     if ((q = strstr(t, "\nwindow="))) { long a, b2, c, d; int mx = 0;
         if (sscanf(q + 8, "%ld,%ld,%ld,%ld,%d", &a, &b2, &c, &d, &mx) >= 4 && c - a >= 600 && d - b2 >= 400) {
             memset(&S.wp, 0, sizeof S.wp); S.wp.length = sizeof S.wp; S.wp.rcNormalPosition.left = a; S.wp.rcNormalPosition.top = b2;
@@ -3413,7 +3481,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -3423,6 +3491,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--fake-draw") && i + 1 < argc) TEST_FAKEDRAW = atoi(argv[++i]);     /* drawing = a wait + the input picture (no GPU) */
+            else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                    /* "Keep writes an indexed PNG" on */
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
             else if (!strcmp(argv[i], "--inbox")) test_inbox = 1;                  /* take the sent pictures and show the inbox set */
@@ -3613,7 +3682,7 @@ static int gui(int argc, char **argv) {
             if (test_keep && S.sel >= 0) {
                 static char g0[MAX_PATH], g1[MAX_PATH];
                 snprintf(g0, sizeof g0, "%s\\selftest-game\\data", WORK); snprintf(g1, sizeof g1, "%s\\selftest-game\\dist", WORK);
-                GAMEDIRS[0] = g0; GAMEDIRS[1] = g1; N_GAME = 2; snprintf(GAMETAG[0], 16, "data"); snprintf(GAMETAG[1], 16, "dist"); keep(); test_keep--; continue;
+                GAMEDIRS[0] = g0; GAMEDIRS[1] = g1; N_GAME = 2; snprintf(GAMETAG[0], 16, "data"); snprintf(GAMETAG[1], 16, "dist"); if (test_indexed) S.keep_indexed = 1; keep(); test_keep--; continue;
             }
             if (frames > 6 && S.empty) { save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (the empty start)", shot); break; }
             if (frames > 6) { char dsc[4096]; size_t dl; unwrap(S.descbuf, dsc, sizeof dsc); dl = strlen(dsc);

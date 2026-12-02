@@ -176,6 +176,14 @@ one row (**N more models to get...**). The window comes back where and as big as
   into every `game =` folder of voxup.ini (a picture already there is backed up first, under `work\backup`); one bigger
   than `game_max` goes to `work\export`. Every keep is a line in `work\keep.txt`. **Undo the last keep** (until voxup is closed) puts the
   pictures from before back (a kept picture that replaced nothing is moved to `work\backup\STAMP-undone`, not deleted).
+  **Keep writes an indexed PNG** (under the chosen picture; off by default, pick.ini `keep_indexed=1`): the kept picture
+  is written as an 8-bit palette PNG (colour type 3) instead of RGBA:
+  - index 0 is clear when the sprite has clear pixels;
+  - then the palette's own order when the colours come from a palette, else the order the colours first appear in
+    the original;
+  - then any other colours.
+  A sprite with more than 256 colours or half-clear pixels is written as RGBA, as before, and the status line says so.
+  Every game folder (and `work\export`) gets the same file.
   Each picture in a round shows the original small in its corner. **After Keep: the next new item** goes on to the
   next item not kept yet by itself.
 - **Presets** (the bar over the pictures): one click takes a set of shrink settings (Standard, Clean patches, Sword,
@@ -265,7 +273,7 @@ In pipeline order (`src/shrink.c`, sources in its header):
   settings into `OUTDIR\NNN-*.png`, to measure settings against each other.
 - `voxup --shrinkcheck DIR`: the pipeline with its standard settings against `--to32` on every drawing in
   `DIR\NNN\*-sSEED.png` (they must be equal).
-- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
+- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
   the window off screen, never shown; it can get a model, draw, set shrink settings, press Keep (into
   `work-selftest\selftest-game`) and undo it, use the Find box, throw picture N out, and press keys (Windows key
   codes, e.g. 34 PgDn, 82 R), click the mouse (N: 1 click, 2 double-click, 3 right-click; never into the real game folders), then writes the window's picture.
@@ -274,7 +282,8 @@ In pipeline order (`src/shrink.c`, sources in its header):
   colour's contrast in the log, `--pick-folder` the folder picker's answer, `--accept-licence` the licence click,
   `--novulkan` as if the graphics driver had no Vulkan.
   `--fake-draw MS` draws with no engine and no GPU: each picture is a wait, then the model's own input picture saved as
-  the drawing. `--cull N` presses N (throw out, no new one) on N finished pictures while the round still draws.
+  the drawing. `--cull N` presses N (throw out, no new one) on N finished pictures while the round still draws. `--indexed` turns
+  "Keep writes an indexed PNG" on for `--keep`.
 - `voxup IN.raw OUT.raw [switches]`: the older voxel upscaler (`src/voxup.c`).
 
 ## Building
