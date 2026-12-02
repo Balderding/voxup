@@ -3168,7 +3168,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (button(ctx, "Keep it", 1, S.tok[0] != 0)) { if (hf_token_save(S.tok)) { S.need_token = 0; dl_say("Token kept in Windows' Credential Manager: press Get again."); } SecureZeroMemory(S.tok, sizeof S.tok); }
         }
         if (S.dl_busy) { nk_size d = (nk_size)(S.dl_done >> 20), t = (nk_size)(S.dl_total >> 20); nk_layout_row_dynamic(ctx, 14, 1); nk_progress(ctx, &d, t ? t : 1, 0); }
-        if (nk_tree_push(ctx, NK_TREE_TAB, "Prompts ({d} = what it is)", NK_MINIMIZED)) {
+        if (nk_tree_push_hashed(ctx, NK_TREE_TAB, "Prompts ({d} = what it is)", NK_MINIMIZED, "prompts", 7, 0)) {    /* a fixed id, not __FILE__:__LINE__ (the file may move) */
             if (S.nm) {
                 Model *M = &S.m[S.pmodel < S.nm ? S.pmodel : 0];
                 nk_layout_row_dynamic(ctx, 24, 1);
