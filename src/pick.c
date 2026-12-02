@@ -3,7 +3,7 @@
 
      voxup                         the window: load an item, draw a round (the models and counts set in the window, random
                                    seeds), new seeds as often as wanted, pick one, Keep -> NNN.png in voxup.ini's game folders
-     voxup IN.raw OUT.raw ...      the upscaler's command line, as before (voxup.c)
+     voxup IN.raw OUT.raw ...      retired 2026-12-02 (the old voxel upscaler, kept in old\voxup.c): says so, exit code 2
      voxup --to32 DRAWING.png ITEM OUT.png      one drawing to the 32 x 32 sprite (the window's own step; for checks)
      voxup --upright SPRITE.png OUT.png [turn= style= slim= outline= big=]   the sprite stood upright at 32 x 32
      voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N [ID N ...]] [--keep [--undo]] [--find T] [--redraw N] [--key CODE]   the window off screen (never
@@ -51,7 +51,6 @@
 #define SD_BUILT 0
 #endif
 
-int voxup_cli(int argc, char **argv);
 HDC nk_gdi_memdc(void);
 HBITMAP nk_gdi_membitmap(void);
 
@@ -784,7 +783,15 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "--shrinkcheck")) { vlog_open(NULL, 0); vlog_echo(1); r = shrinkcheck_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--unitcheck")) { vlog_open(NULL, 0); vlog_echo(0); r = unitcheck_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--goldencheck") || !strcmp(argv[1], "--goldenmake")) { vlog_open(NULL, 0); vlog_echo(1); r = golden_cli(argc, argv, argv[1][8] == 'm'); vlog_close(); return r; }
-        return voxup_cli(argc, argv);
+        {   /* the old voxel upscaler's command line (voxup IN.raw OUT.raw [switches]) was retired: say so */
+            size_t n = strlen(argv[1]);
+            if (n >= 4 && !_stricmp(argv[1] + n - 4, ".raw")) {
+                fprintf(stderr, "The voxel upscaler (voxup IN.raw OUT.raw) was retired on 2026-12-02. Its source is kept in old\\voxup.c.\n");
+                return 2;
+            }
+        }
+        fprintf(stderr, "voxup: unknown command line: %s (README.md lists the switches)\n", argv[1]);
+        return 2;
     }
     vlog_open(NULL, 0);
     r = gui(argc, argv);

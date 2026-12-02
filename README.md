@@ -298,7 +298,8 @@ In pipeline order (`src/shrink.c`, sources in its header):
   takes the real `out\inbox`; without `--inbox-dir` its inbox is `work-selftest\selftest-inbox`. `--poll-time` logs how long the inbox's 2 s poll takes. `--churn N` makes N setting changes after the keeps, each
   its own undo step; `--undos N` presses Ctrl+Z N times. `--switch` (may repeat) shows
   the other set (the game's / the inbox) after the keeps and before the undos.
-- `voxup IN.raw OUT.raw [switches]`: the older voxel upscaler (`src/voxup.c`).
+- `voxup IN.raw OUT.raw [switches]`: the older voxel upscaler, retired on 2026-12-02. It now only says so and exits
+  with code 2; its source is kept in `old/voxup.c`, which the build no longer compiles.
 
 ## Building
 `build.cmd` with [LLVM clang](https://github.com/llvm/llvm-project) for the MinGW target on the PATH (or set `LLVM_ENV`

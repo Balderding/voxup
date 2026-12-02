@@ -26,7 +26,7 @@ set W=-O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function -Wn
 rem the third-party code, without our warnings: every build (nuklear_gdi.h carries voxup's marked patches)
 clang %CLANG_FLAGS% -O2 -w -c -o "%OBJDIR%\nk_impl.o" nk_impl.c || exit /b 1
 if /i not "%1"=="sd" (
-  clang %CLANG_FLAGS% %W% -mwindows -static -I. -o "%OUTEXE%" pick.c shrink.c upright.c ..\old\voxup.c vlog.c embed.c nk_ext.c "%OBJDIR%\nk_impl.o" -lwinhttp -lbcrypt -lgdi32 -luser32 -lmsimg32 -lshell32 -lole32 -lcomdlg32 -lkernel32 -lm || exit /b 1
+  clang %CLANG_FLAGS% %W% -mwindows -static -o "%OUTEXE%" pick.c shrink.c upright.c vlog.c embed.c nk_ext.c "%OBJDIR%\nk_impl.o" -lwinhttp -lbcrypt -lgdi32 -luser32 -lmsimg32 -lshell32 -lole32 -lcomdlg32 -lkernel32 -lm || exit /b 1
   echo built %OUTEXE%
   exit /b 0
 )
@@ -36,12 +36,11 @@ if not defined VULKAN_SDK (echo set VULKAN_SDK to the Vulkan SDK folder & exit /
 set B=%SDCPP_BUILD%
 clang %CLANG_FLAGS% %W% -DVOXUP_SD "-I%SDCPP%\include" -c -o "%OBJDIR%\pick-sd.o" pick.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\shrink.o" shrink.c || exit /b 1
-clang %CLANG_FLAGS% %W% -I. -c -o "%OBJDIR%\voxup.o" ..\old\voxup.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\vlog.o" vlog.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\upright.o" upright.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\embed.o" embed.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\nk_ext.o" nk_ext.c || exit /b 1
-clang++ %CLANG_FLAGS% -O2 -mwindows -static -o "%OUTEXE%" "%OBJDIR%\pick-sd.o" "%OBJDIR%\shrink.o" "%OBJDIR%\voxup.o" "%OBJDIR%\vlog.o" "%OBJDIR%\upright.o" "%OBJDIR%\embed.o" "%OBJDIR%\nk_ext.o" "%OBJDIR%\nk_impl.o" ^
+clang++ %CLANG_FLAGS% -O2 -mwindows -static -o "%OUTEXE%" "%OBJDIR%\pick-sd.o" "%OBJDIR%\shrink.o" "%OBJDIR%\vlog.o" "%OBJDIR%\upright.o" "%OBJDIR%\embed.o" "%OBJDIR%\nk_ext.o" "%OBJDIR%\nk_impl.o" ^
   "%B%\libstable-diffusion.a" "%B%\ggml\src\ggml.a" "%B%\ggml\src\ggml-cpu.a" "%B%\ggml\src\ggml-vulkan\ggml-vulkan.a" "%B%\ggml\src\ggml-base.a" ^
   "%VULKAN_SDK%\Lib\vulkan-1.lib" -Wl,--delayload=vulkan-1.dll -ldelayimp -lpthread -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32 ^
   -lwinhttp -lbcrypt -lgdi32 -luser32 -lmsimg32 -lshell32 -lole32 -lcomdlg32 -lkernel32 -lm || exit /b 1
