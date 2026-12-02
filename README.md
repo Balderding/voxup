@@ -131,6 +131,7 @@ Everything is one click or one key away:
 | **1** **2** **3** | the right panel: Chosen, Settings, Compare |
 | **F1** to **F12** | the presets, in the order of the bar |
 | **O** / **M** | the original's colours / the model's own |
+| **C**, or **Write credits** under Pictures (inbox set only) | write `CREDITS.txt` in `out\inbox-set\kept`: title, author, source and licence of each kept inbox picture whose licence asks for credit (CC-BY, OGA-BY), CC0 / Public Domain listed apart; rebuilt each time, so an undone keep drops out |
 
 No key does anything while a text box or a number is being typed in (but Ctrl+Enter); **Esc** leaves the text box.
 The lines between the panels can be dragged (double-click: the standard width); the window is never smaller than
@@ -282,7 +283,7 @@ In pipeline order (`src/shrink.c`, sources in its header):
   settings into `OUTDIR\NNN-*.png`, to measure settings against each other.
 - `voxup --shrinkcheck DIR`: the pipeline with its standard settings against `--to32` on every drawing in
   `DIR\NNN\*-sSEED.png` (they must be equal).
-- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--inbox --inbox-dir DIR] [--switch ...] [--poll-time] [--churn N] [--undos N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
+- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--inbox --inbox-dir DIR] [--credits ...] [--switch ...] [--poll-time] [--churn N] [--undos N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
   the window off screen, never shown; it can get a model, draw, set shrink settings, press Keep (into
   `work-selftest\selftest-game`) and undo it, use the Find box, throw picture N out, and press keys (Windows key
   codes, e.g. 34 PgDn, 82 R), click the mouse (N: 1 click, 2 double-click, 3 right-click; never into the real game folders), then writes the window's picture.
@@ -297,7 +298,8 @@ In pipeline order (`src/shrink.c`, sources in its header):
   `--inbox` without `--inbox-dir`, or with the exe's own `out` folder, is refused. A self-test never reads, marks or
   takes the real `out\inbox`; without `--inbox-dir` its inbox is `work-selftest\selftest-inbox`. `--poll-time` logs how long the inbox's 2 s poll takes. `--churn N` makes N setting changes after the keeps, each
   its own undo step; `--undos N` presses Ctrl+Z N times. `--switch` (may repeat) shows
-  the other set (the game's / the inbox) after the keeps and before the undos.
+  the other set (the game's / the inbox) after the keeps and before the undos. `--credits` presses Write credits after the keeps; a second one
+  presses it again after the undos. With `--inbox`, ITEM chooses that picture of the inbox set.
 - `voxup IN.raw OUT.raw [switches]`: the older voxel upscaler (`src/voxup.c`).
 
 ## Building

@@ -75,6 +75,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                 if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
                 else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
             }
+            if (INBOX_ON) {      /* the kept inbox pictures' credits, one click (C); only here: the game's folders never get it */
+                static const int CW[] = { 62, 0 }; struct nk_rect cb; nk_ext_row(ctx, 24, 2, CW); nk_spacing(ctx, 1);
+                cb = nk_widget_bounds(ctx); if (button(ctx, "Write credits (C)", 0, 1)) write_credits();
+                if (nk_input_is_mouse_hovering_rect(&ctx->input, cb)) nk_ext_tooltip(ctx, "CREDITS.txt in the kept folder: author, source and licence of every kept inbox picture whose licence asks for credit (CC-BY, OGA-BY); CC0 / Public Domain listed apart. Rebuilt each time.");
+            }
         }
         {   /* Find: the list, < > and PgUp/PgDn keep to the items that fit; Enter goes to the first */
             struct nk_rect bb; nk_flags ef; char old[48]; snprintf(old, sizeof old, "%s", S.find);
@@ -384,7 +389,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, kb, nk_true)) S.keys_open = !S.keys_open;
             if (S.keys_open) {
                 nk_ext_wrap_label(ctx, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   N: throw out, no new one (next)   Space / Ctrl+Enter: draw   Esc: stop", DIM, S.ing);
-                nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets", DIM, S.ing);
+                nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets   C: write the inbox set's CREDITS.txt", DIM, S.ing);
             }
         }
         for (r = 0; R && r * S.per < R->n; r++) {

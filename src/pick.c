@@ -6,7 +6,7 @@
      voxup IN.raw OUT.raw ...      the upscaler's command line, as before (voxup.c)
      voxup --to32 DRAWING.png ITEM OUT.png      one drawing to the 32 x 32 sprite (the window's own step; for checks)
      voxup --upright SPRITE.png OUT.png [turn= style= slim= outline= big=]   the sprite stood upright at 32 x 32
-     voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N [ID N ...]] [--keep [--undo]] [--find T] [--redraw N] [--key CODE]   the window off screen (never
+     voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N [ID N ...]] [--keep [--undo]] [--credits] [--find T] [--redraw N] [--key CODE]   the window off screen (never
                                    shown): optionally gets a model, draws for real, then writes the window's picture
      voxup --models                the model list: which are ready, what each still needs
 
@@ -463,7 +463,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_churn = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -474,6 +474,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--fake-draw") && i + 1 < argc) TEST_FAKEDRAW = atoi(argv[++i]);     /* drawing = a wait + the input picture (no GPU) */
             else if (!strcmp(argv[i], "--poll-time")) test_poll = 1;                                     /* the inbox poll timed (with --inbox-dir) */
+            else if (!strcmp(argv[i], "--credits")) test_credits++;                                      /* Write credits (C) after the keeps; a second one after the undos */
             else if (!strcmp(argv[i], "--churn") && i + 1 < argc) test_churn = atoi(argv[++i]);              /* after the keeps: that many setting changes, each its own undo entry */
             else if (!strcmp(argv[i], "--undos") && i + 1 < argc) test_undo += atoi(argv[++i]);              /* Ctrl+Z that many times (after the keeps) */
             else if (!strcmp(argv[i], "--switch")) test_switch++;                                         /* after the keeps, before the undos: the other set shown */
@@ -621,7 +622,8 @@ static int gui(int argc, char **argv) {
         vlog(VLOG_INFO, "selftest", "--poll-time: one inbox poll %.3f ms with the cache, %.3f ms reading imported.txt every time (%d waiting)", ms[0], ms[1], n0); }
     if (shot && test_inbox) {     /* self-test --inbox: take what was sent to the sandbox, then show its inbox set */
         int got; vlog(VLOG_INFO, "selftest", "--inbox: the sandbox %s", INBOX_IN);
-        got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1); }
+        got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1);
+        if (test_item >= 0) for (i = 0; i < S.nlist; i++) if (S.list[i] == test_item) { choose(i); break; } }   /* ITEM: that one of the inbox set */
     if (test_from) { int f; for (f = 0; f < 3; f++) if (!strcmp(test_from, FROM_NAMES[f]) && (f != FROM_UP || S.has_up)) { S.from = f; load_desc_text(S.item); } }
     if (test_find) { snprintf(S.find, sizeof S.find, "%s", test_find); first_fit(); }
     if (shot && test_get) { if ((k = find_model(test_get)) < 0) vlog(VLOG_ERR, "selftest", "--get: no model \"%s\"", test_get); else start_get(k); }
@@ -686,6 +688,7 @@ static int gui(int argc, char **argv) {
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
             if (S.nr && S.sel < 0) { for (i = 0; i < S.r[S.cur].n; i++) if (S.r[S.cur].s[i].st == ST_DONE && !S.r[S.cur].s[i].hid) { S.sel = i; break; } if (S.sel >= 0) continue; }
             if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
+            if (!test_keep && test_credits && (test_credits > 1 || !test_undo)) { write_credits(); test_credits--; continue; }   /* --credits: after the keeps, then after the undos */
             if (!test_keep && test_churn) { TEST_NOMERGE = 1; S.opt.dither_amt = (S.opt.dither_amt + 1) % 100; opt_check(); TEST_NOMERGE = 0; if (!--test_churn) vlog(VLOG_INFO, "selftest", "--churn: done"); continue; }
             if (!test_keep && test_switch) { vlog(VLOG_INFO, "selftest", "--switch: to %s", INBOX_ON ? "the game's set" : "the inbox set"); inbox_show(!INBOX_ON); test_switch--; continue; }
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
