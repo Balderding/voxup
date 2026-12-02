@@ -214,6 +214,7 @@ static void move_sel(int dx, int dy) {
     S.sel = k; if (S.tab == 1) S.tab = 0;
 }
 static void fold_set(int side, int f);
+static void write_credits(void);     /* pick/inbox.c: CREDITS.txt for the kept inbox pictures (C) */
 static void set_tab(int t) { S.tab = t; if (S.fold[1]) fold_set(1, 0); }
 static int hotkey(int vk) {
     int ctrl = GetKeyState(VK_CONTROL) < 0, busy = S.busy != 0;
@@ -247,6 +248,7 @@ static int hotkey(int vk) {
     case '3': set_tab(2); return 1;
     case 'O': S.opt.colours = C_ORIGINAL; return 1;
     case 'M': S.opt.colours = C_OWN; return 1;
+    case 'C': if (!ctrl) write_credits(); return !ctrl;      /* the inbox set's CREDITS.txt (Ctrl+C left alone) */
     }
     if (vk >= VK_F1 && vk <= VK_F12 && vk - VK_F1 < S.np && !S.phid[vk - VK_F1]) { preset_apply_to(&S.opt, vk - VK_F1); status("Preset: %s", S.pname[vk - VK_F1]); return 1; }
     return 0;

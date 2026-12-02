@@ -195,3 +195,94 @@ static void inbox_show(int on) {
     if (S.nlist) choose(0);
     vlog(VLOG_INFO, "inbox", "%s: %d items", on ? "the inbox set shown" : "the game's sprites shown", S.nlist);
 }
+/* ---------------------------------------------------------------- Write credits (C, or the button under Pictures while
+   the inbox set is shown): CREDITS.txt beside the kept inbox pictures and their NNN.LICENSE.txt files, in GAMEDIRS[0]
+   (keep.c copies each licence there and nowhere else; it is the set's own kept folder, out\inbox-set\kept). Only while
+   the inbox set is shown: the game's folders never get it, and nothing here copies a kept inbox picture anywhere.
+   Rebuilt from scratch every time from what is kept now: WORK\NNN\kept.txt (undo moves it to kept-undone.txt) and
+   NNN.png in that folder, so an undone keep drops out and nothing is listed twice. The pictures whose licence asks for
+   credit (CC-BY, OGA-BY) first; CC0 and Public Domain under their own heading (no credit needed, but listed so the file
+   says where every kept picture came from). Plain ASCII, CRLF like the other text files voxup writes. */
+static void sidecar_field(const char *t, const char *key, char *out, size_t n) {    /* "Key : value" (pixelhunter's sidecar), the first one */
+    const char *l = t; out[0] = 0;
+    while (l && *l) {
+        const char *e = strpbrk(l, "\r\n"), *c, *ke; size_t len = e ? (size_t)(e - l) : strlen(l);
+        while (len && (*l == ' ' || *l == '\t')) { l++; len--; }
+        c = memchr(l, ':', len);
+        if (c) { ke = c; while (ke > l && (ke[-1] == ' ' || ke[-1] == '\t')) ke--;
+            if ((size_t)(ke - l) == strlen(key) && !_strnicmp(l, key, strlen(key))) {
+                const char *v = c + 1, *ve = l + len; while (v < ve && (*v == ' ' || *v == '\t')) v++;
+                while (ve > v && (ve[-1] == ' ' || ve[-1] == '\t')) ve--;
+                snprintf(out, n, "%.*s", (int)(ve - v), v); return; } }
+        if (!e) break;
+        l = e + 1;
+    }
+}
+static void ascii_safe(char *s) {      /* one '?' for each non-ASCII letter (a UTF-8 sequence), a space for a control byte */
+    unsigned char *r = (unsigned char *)s, *w = r;
+    for (; *r; r++) { if (*r >= 0x80) { if ((*r & 0xC0) != 0x80) *w++ = '?'; } else *w++ = *r < 0x20 || *r == 0x7F ? ' ' : *r; }
+    *w = 0;
+}
+static int credit_needed(const char *lic) {    /* 1: CC-BY or OGA-BY (a BY anywhere, also beside CC0: crediting is never wrong) */
+    char tok[64]; int i = 0, by = 0, cc = 0, oga = 0;
+    for (const char *p = lic;; p++) {
+        if (isalnum((unsigned char)*p)) { if (i < (int)sizeof tok - 1) tok[i++] = *p; continue; }
+        tok[i] = 0;
+        if (i) { if (!_stricmp(tok, "BY") || !_stricmp(tok, "Attribution")) by = 1; if (!_stricmp(tok, "CC")) cc = 1; if (!_stricmp(tok, "OGA")) oga = 1; }
+        i = 0; if (!*p) break;
+    }
+    return by && (cc || oga);
+}
+static void write_credits(void) {
+    char dir[MAX_PATH], path[MAX_PATH], tmp[MAX_PATH + 8], p[MAX_PATH], lby[400] = "", lfree[400] = ""; Buf by = { 0 }, fr = { 0 }, out = { 0 };
+    int k, nby = 0, nfree = 0, nmiss = 0;
+    if (!INBOX_ON || !N_GAME) {
+        status("Write credits is for the inbox set: show it first (Pictures: Inbox). The game's folders never get a CREDITS.txt.");
+        vlog(VLOG_INFO, "credits", "not written: the game's set is shown"); return; }
+    snprintf(dir, sizeof dir, "%s", GAMEDIRS[0]); snprintf(path, sizeof path, "%s\\CREDITS.txt", dir);
+    for (k = 0; k < 512; k++) {
+        char lic[MAX_PATH], *t, title[300], author[300], url[600], site[200], licv[300], e[2400]; int need;
+        itemdir(k, p, sizeof p); strcat(p, "\\kept.txt"); if (!exists(p)) continue;          /* not kept (or the keep undone) */
+        snprintf(p, sizeof p, "%s\\%03d.png", dir, k); if (!exists(p)) continue;
+        snprintf(lic, sizeof lic, "%s\\%03d.LICENSE.txt", dir, k);
+        if (!exists(lic)) snprintf(lic, sizeof lic, "%s\\licences\\%03d.LICENSE.txt", INBOX_SET, k);
+        if (!(t = read_all(lic, NULL))) {
+            vlog(VLOG_WARN, "credits", "%03d is kept, but its licence %s could not be read (%s): left out of CREDITS.txt", k, lic, exists(lic) ? vlog_errno() : "the file is not there");
+            nmiss++; continue; }
+        sidecar_field(t, "Title", title, sizeof title); sidecar_field(t, "Author", author, sizeof author);
+        sidecar_field(t, "Source URL", url, sizeof url); sidecar_field(t, "Source", site, sizeof site);
+        sidecar_field(t, "License", licv, sizeof licv); if (!licv[0]) sidecar_field(t, "Licence", licv, sizeof licv);
+        free(t);
+        if (!title[0]) snprintf(title, sizeof title, "%s", S.name[k]);
+        ascii_safe(title); ascii_safe(author); ascii_safe(url); ascii_safe(site); ascii_safe(licv);
+        need = !licv[0] || credit_needed(licv);      /* no licence line: credited, to be safe */
+        if (!licv[0]) vlog(VLOG_WARN, "credits", "%03d: %s names no licence: listed as needing credit", k, lic);
+        snprintf(e, sizeof e, "%03d  %s\r\n     Author : %s\r\n     Source : %s%s%s%s\r\n     Licence: %s\r\n\r\n", k, title[0] ? title : "(no title)",
+                 author[0] ? author : "(not given)", url[0] ? url : "(no address given)", site[0] ? "  (" : "", site, site[0] ? ")" : "",
+                 licv[0] ? licv : "(not stated)");
+        buf_str(need ? &by : &fr, e);
+        {   char *l = need ? lby : lfree; size_t ln = strlen(l); if (ln + 5 < sizeof lby) snprintf(l + ln, sizeof lby - ln, "%s%03d", ln ? " " : "", k); }
+        if (need) nby++; else nfree++;
+    }
+    if (!nby && !nfree && !exists(path)) {
+        status("Nothing written: no inbox picture is kept yet%s (Keep one first; CREDITS.txt goes to %s).", nmiss ? " with a readable licence" : "", dir);
+        vlog(VLOG_INFO, "credits", "not written: nothing kept in %s", dir); free(by.p); free(fr.p); return; }
+    {   char h[300];
+        buf_str(&out, "CREDITS\r\n\r\nThe pictures below were made from pictures by the people named here, under the licences given.\r\n");
+        buf_str(&out, "Written by voxup (Write credits) from each kept picture's NNN.LICENSE.txt; rebuilt from scratch each time.\r\n\r\n");
+        snprintf(h, sizeof h, "Attribution required (CC-BY, OGA-BY): %d\r\n================================================================\r\n\r\n", nby); buf_str(&out, h);
+        if (nby) buf_add(&out, by.p, by.n); else buf_str(&out, "(none)\r\n\r\n");
+        snprintf(h, sizeof h, "No attribution needed (CC0, Public Domain): %d\r\n================================================================\r\n", nfree); buf_str(&out, h);
+        buf_str(&out, "(not required by their licences; listed so every kept picture's source is on record)\r\n\r\n");
+        if (nfree) buf_add(&out, fr.p, fr.n); else buf_str(&out, "(none)\r\n\r\n");
+    }
+    free(by.p); free(fr.p);
+    mkdirs(dir); snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    if (!write_all(tmp, out.p, out.n)) { free(out.p); status("CREDITS.txt not written: %s", vlog_last()); return; }     /* write_all logged the path and the reason */
+    free(out.p);
+    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        vlog(VLOG_ERR, "credits", "could not put %s in place of %s: %s", tmp, path, vlog_errno());
+        status("CREDITS.txt not written: %s", vlog_last()); return; }
+    vlog(VLOG_INFO, "credits", "wrote %s: %d needing credit (%s), %d without (%s)%s", path, nby, lby, nfree, lfree, nmiss ? ", some left out (licence unreadable)" : "");
+    status("CREDITS.txt written: %d needing credit, %d without (%s)%s", nby, nfree, path, nmiss ? "; some kept ones left out, their licence could not be read (see Problem)" : ".");
+}

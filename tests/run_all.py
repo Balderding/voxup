@@ -347,8 +347,52 @@ def t_keep_not_pushed_off():
     report("setting changes never push a keep off the undo stack", undone and " ERR " not in log, "keep undone: %s, setting changes undone: %d" % (undone, settings))
 
 
+def t_credits():
+    """Write credits (C): three planted sidecars (CC-BY with author and address, CC0, OGA-BY), each kept, CREDITS.txt
+    written and read; then a keep undone and the file written again: the undone one is gone, nothing twice"""
+    T = folder("credits"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
+    side = {"a_ccby": ("Gold Sword", "Ann Artist", "OpenGameArt", "CC-BY 4.0", "https://example.org/gold-sword"),
+            "b_cc0": ("Plain Shield", "Ben Builder", "Kenney", "CC0", "https://example.org/shield"),
+            "c_ogaby": ("Blue Potion", "José Painter", "OpenGameArt", "OGA-BY 3.0", "https://example.org/potion")}
+    for i, (name, (title, author, site, lic, url)) in enumerate(side.items()):
+        shutil.copy(os.path.join(A.sprites, "%03d.png" % (i + 1)), os.path.join(inbox, name + ".png"))
+        with open(os.path.join(inbox, name + ".LICENSE.txt"), "w", encoding="utf-8", newline="") as f:
+            f.write("====\r\nPIXELHUNTER - CREDITS AND LICENCE FOR THIS DOWNLOAD\r\nTitle       : %s\r\nAuthor      : %s\r\nSource      : %s\r\n"
+                    "License     : %s\r\nEdits       : none\r\nSource URL  : %s\r\nFiles downloaded (1):\r\n  [1] x.png\r\n      URL: https://example.org/file.png\r\n" % (title, author, site, lic, url))
+    aged(inbox)
+    base = ["--inbox", "--inbox-dir", sb, "--fake-draw", "100", "--draw", A.model, "1"]
+    cred = os.path.join(sb, "inbox-set", "pick", "selftest-game", "data", "CREDITS.txt")
+    def read():
+        return open(cred, "rb").read() if os.path.exists(cred) else b""
+    def ok_text(b):          # plain ASCII, CRLF only, each item once
+        return b and max(b) < 128 and b.count(b"\n") == b.count(b"\r\n") and all(b.count(b"\r\n%03d  " % k) <= 1 for k in range(3))
+    def section(b, k):       # 1: needs credit, 0: no credit needed, None: not listed
+        t = b.decode("ascii", "replace"); i = t.find("\r\n%03d  " % k); n = t.find("No attribution needed")
+        return None if i < 0 else (1 if i < n else 0)
+    logs = [run(T, ["0"] + base + ["--keep", "--credits"]), run(T, ["1"] + base + ["--keep", "--credits"]), run(T, ["2"] + base + ["--keep", "--credits"])]
+    b3 = read()
+    t3 = b3.decode("ascii", "replace")
+    want = ("000  Gold Sword\r\n     Author : Ann Artist\r\n     Source : https://example.org/gold-sword  (OpenGameArt)\r\n     Licence: CC-BY 4.0\r\n" in t3 and
+            "002  Blue Potion\r\n     Author : Jos? Painter\r\n     Source : https://example.org/potion  (OpenGameArt)\r\n     Licence: OGA-BY 3.0\r\n" in t3 and
+            "001  Plain Shield\r\n" in t3 and "Attribution required (CC-BY, OGA-BY): 2" in t3 and "No attribution needed (CC0, Public Domain): 1" in t3)
+    places = [section(b3, k) for k in range(3)]
+    said = all("CREDITS.txt written" in l for l in logs)
+    report("credits: three keeps, CREDITS.txt as the sidecars say", bool(ok_text(b3)) and want and places == [1, 0, 1] and said and not any(" ERR " in l for l in logs),
+           "sections %s" % places)
+    log4 = run(T, ["2"] + base + ["--keep", "--credits", "--undo", "--credits"])
+    b4 = read(); places4 = [section(b4, k) for k in range(3)]
+    lines = [l for l in log4.splitlines() if "[credits] wrote" in l]
+    first = len(lines) == 2 and "2 needing credit (000 002), 1 without (001)" in lines[0] and "1 needing credit (000), 1 without (001)" in lines[1]
+    report("credits: an undone keep drops out when written again", bool(ok_text(b4)) and places4 == [1, 0, None] and first and "keep is undone" in log4, "sections %s" % places4)
+    gs = os.path.join(T, "pick-selftest", "selftest-game")
+    log5 = run(T, ["4", "--inbox-dir", sb, "--credits"])
+    found = [os.path.join(r, f) for r, _, fs in os.walk(T) for f in fs if f == "CREDITS.txt"]
+    report("credits: refused while the game's set is shown; written nowhere else", "not written: the game's set is shown" in log5 and found == [cred] and not os.path.exists(os.path.join(gs, "data", "CREDITS.txt")))
+    print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
+
+
 CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch}
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 
 def main():
