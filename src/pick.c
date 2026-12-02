@@ -2656,8 +2656,11 @@ static void scan_items(void);
 static char INBOX_IN[MAX_PATH];
 static struct { char spr[MAX_PATH], names[MAX_PATH], work[MAX_PATH], desc[4][MAX_PATH], gtag[4][16]; const char *gd[4]; int ndesc, ngame; } GAME_PATHS;
 static char INBOX_SPR[MAX_PATH], INBOX_NAMES[MAX_PATH], INBOX_DESC[MAX_PATH], INBOX_KEPT[MAX_PATH], INBOX_WORK[MAX_PATH];
+static char INBOX_ROOT[MAX_PATH];      /* "" = EXEDIR\out (the real inbox); a self-test sets a sandbox (pixelhunter's F11) */
 static void inbox_paths(void) {
-    snprintf(INBOX_IN, MAX_PATH, "%s\\out\\inbox", EXEDIR); snprintf(INBOX_SET, MAX_PATH, "%s\\out\\inbox-set", EXEDIR);
+    char base[MAX_PATH];
+    if (INBOX_ROOT[0]) snprintf(base, sizeof base, "%s", INBOX_ROOT); else snprintf(base, sizeof base, "%s\\out", EXEDIR);
+    snprintf(INBOX_IN, MAX_PATH, "%s\\inbox", base); snprintf(INBOX_SET, MAX_PATH, "%s\\inbox-set", base);
     snprintf(INBOX_SPR, MAX_PATH, "%s\\sprites", INBOX_SET); snprintf(INBOX_NAMES, MAX_PATH, "%s\\names.txt", INBOX_SET);
     snprintf(INBOX_DESC, MAX_PATH, "%s\\desc.txt", INBOX_SET); snprintf(INBOX_KEPT, MAX_PATH, "%s\\kept", INBOX_SET);
     snprintf(INBOX_WORK, MAX_PATH, "%s\\pick", INBOX_SET);
@@ -3531,7 +3534,7 @@ static float dpi_of(HWND w) {
 }
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
-    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
+    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
     int test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -3546,6 +3549,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
             else if (!strcmp(argv[i], "--inbox")) test_inbox = 1;                  /* take the sent pictures and show the inbox set */
+            else if (!strcmp(argv[i], "--inbox-dir") && i + 1 < argc) test_inbox_dir = argv[++i];   /* the sandbox: DIR\inbox, DIR\inbox-set (never EXEDIR\out) */
             else if (!strcmp(argv[i], "--dpi-move") && i + 1 < argc) test_dpi_move = atoi(argv[++i]);   /* moved to a monitor of that DPI */
             else if (!strcmp(argv[i], "--set") && i + 1 < argc && nsets < 64) sets[nsets++] = argv[++i];   /* a shrink setting, key=value */
             else if (!strcmp(argv[i], "--tab") && i + 1 < argc) test_tab = atoi(argv[++i]);                 /* the right panel shown (0-2), over pick.ini's */
@@ -3662,9 +3666,21 @@ static int gui(int argc, char **argv) {
     if (test_contrast) contrast_report(ctx);
     if (test_fold) { int a = 0, b2 = 0; sscanf(test_fold, "%d,%d", &a, &b2); S.fold[0] = a == 1; S.fold[1] = b2 == 1; }
     if (!S.empty) choose(S.pos);
+    if (shot) {   /* a self-test never reads, marks or takes the real inbox: --inbox-dir DIR, else a sandbox in its work folder */
+        char real[MAX_PATH], want[MAX_PATH], fr[MAX_PATH], fw[MAX_PATH];
+        snprintf(real, sizeof real, "%s\\out", EXEDIR);
+        if (test_inbox_dir) snprintf(want, sizeof want, "%s", test_inbox_dir); else snprintf(want, sizeof want, "%s\\selftest-inbox", WORK);
+        if (!GetFullPathNameA(real, MAX_PATH, fr, NULL)) snprintf(fr, sizeof fr, "%s", real);
+        if (!GetFullPathNameA(want, MAX_PATH, fw, NULL)) snprintf(fw, sizeof fw, "%s", want);
+        { size_t n = strlen(fw); while (n > 3 && (fw[n - 1] == '\\' || fw[n - 1] == '/')) fw[--n] = 0; }
+        if (!_stricmp(fr, fw)) { vlog(VLOG_ERR, "selftest", "--inbox-dir %s is the real inbox's folder: refused (a test never touches it)", fw); test_inbox = 0; snprintf(fw, sizeof fw, "%s\\selftest-inbox", WORK); }
+        snprintf(INBOX_ROOT, sizeof INBOX_ROOT, "%s", fw);
+        if (test_inbox && !test_inbox_dir) { vlog(VLOG_ERR, "selftest", "--inbox needs --inbox-dir DIR (a sandbox with DIR\\inbox): not run"); test_inbox = 0; }
+    }
     inbox_paths();
-    if (shot && test_inbox) {     /* self-test --inbox: take what was sent, then show the inbox set */
-        int got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1); }
+    if (shot && test_inbox) {     /* self-test --inbox: take what was sent to the sandbox, then show its inbox set */
+        int got; vlog(VLOG_INFO, "selftest", "--inbox: the sandbox %s", INBOX_IN);
+        got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1); }
     if (test_from) { int f; for (f = 0; f < 3; f++) if (!strcmp(test_from, FROM_NAMES[f]) && (f != FROM_UP || S.has_up)) { S.from = f; load_desc_text(S.item); } }
     if (test_find) { snprintf(S.find, sizeof S.find, "%s", test_find); first_fit(); }
     if (shot && test_get) { if ((k = find_model(test_get)) < 0) vlog(VLOG_ERR, "selftest", "--get: no model \"%s\"", test_get); else start_get(k); }
