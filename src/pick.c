@@ -150,6 +150,7 @@ typedef struct {
        strength says how much may change); a LoRA (models.txt "sd lora DIR NAME") at lora_w % */
     SdLine sd[MAXSD]; int nsd, sdimage, strength, has_lora, lora_w; char lora[MAX_PATH];
     char xlora[3][MAX_PATH]; int xlora_w[3], nxlora;     /* more "sd lora" lines: added at their own strength (2026-11-22) */
+    char shrink[240];     /* models.txt "shrink KEY=VALUE ...": set over the user's settings for this model's drawings only (Iris, 2026-12-02) */
 } Model;
 static struct {
     int list[512], nlist, pos;                 /* the items with a 16 x 16 original, minus voxup.ini's skip list */

@@ -56,6 +56,14 @@ static int unitcheck_cli(int argc, char **argv) {
             { L"huggingface.co.example.net", 0 }, { L"xhuggingface.co", 0 }, { L"example.com", 0 }, { L"127.0.0.1", 0 }, { L"huggingface.com", 0 } };
         int bad = 0; for (i = 0; i < (int)(sizeof H / sizeof H[0]); i++) if (hf_host(H[i].h) != H[i].want) { bad++; uc(0, "token host %ls: %s", H[i].h, H[i].want ? "refused" : "would get the token"); }
         uc(!bad, "token hosts: %d of %d right", (int)(sizeof H / sizeof H[0]) - bad, (int)(sizeof H / sizeof H[0])); }
+    /* a model's own shrink line (models.txt "shrink"): Iris's line over the start set must give exactly the setup its
+       fair test used (local\iris\fair: the defaults + peel=1 flood=1 bg_dist=140 edgestray=1 outline=4 othin=1) */
+    {   ShrinkOpt a, b; int bad;
+        start_set(&a); bad = model_shrink_apply(&a, "method=0 orphans=0 jaggies=0 accents=0 peel=1 flood=1 bg_dist=140 edgestray=1 outline=4 othin=1");
+        shrink_defaults(&b); shrink_set(&b, "peel", 1); shrink_set(&b, "flood", 1); shrink_set(&b, "bg_dist", 140); shrink_set(&b, "edgestray", 1); shrink_set(&b, "outline", 4); shrink_set(&b, "othin", 1);
+        uc(!bad && !memcmp(&a, &b, sizeof a), "model shrink line: Iris's keys over the start set = its tested setup (%d bad)", bad);
+        shrink_defaults(&a); bad = model_shrink_apply(&a, "nosuchkey=3 peel"); shrink_defaults(&b);
+        uc(bad == 2 && !memcmp(&a, &b, sizeof a), "model shrink line: 2 bad words counted, nothing changed (%d)", bad); }
     /* every shrink setting */
     {   int bad = 0, nk = 0;
         for (i = 0; SHRINK_KEYS[i]; i++) { ShrinkOpt o; int v0, v, hi, lo; shrink_defaults(&o); nk++;

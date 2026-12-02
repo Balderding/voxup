@@ -1,5 +1,17 @@
 /* pick/models.c: moved out of pick.c unchanged (2026-12-02); pick.c includes it in this place: one translation unit as before */
 /* ---------------------------------------------------------------- the models (models\models.txt) */
+/* a model's own shrink keys ("KEY=VALUE KEY=VALUE ..."), set on o; returns how many were not shrink keys (left out) */
+static int model_shrink_apply(ShrinkOpt *o, const char *line) {
+    char w[64]; int n = 0, bad = 0, val;
+    while (sscanf(line + n, "%63s", w) == 1) {
+        char *eq = strchr(w, '='); int adv = 0;
+        sscanf(line + n, " %*s%n", &adv); n += adv;
+        if (!eq) { bad++; continue; }
+        *eq = 0; val = atoi(eq + 1);
+        if (!shrink_set(o, w, val)) bad++;
+    }
+    return bad;
+}
 static int find_model(const char *id) { int i; for (i = 0; i < S.nm; i++) if (!strcmp(S.m[i].id, id)) return i; return -1; }
 static void file_path(const MFile *f, char *o, int n) { snprintf(o, (size_t)n, "%s\\%s\\%s", P_SHARED, f->dir, f->name); }
 static int file_there(const MFile *f) {
@@ -54,6 +66,10 @@ static void load_models(void) {
             else if ((!strcmp(w, "ctx") || !strcmp(w, "img")) && key[0] && nn && m->nsd < MAXSD) {
                 SdLine *s = &m->sd[m->nsd++]; s->where = w[0]; snprintf(s->key, sizeof s->key, "%s", key); snprintf(s->val, sizeof s->val, "%s", v + nn);
             } else vlog(VLOG_WARN, "models", "%s: bad sd line for %s: %s", p, m->id, v);
+        }
+        else if (!strcmp(k, "shrink")) {     /* "shrink KEY=VALUE ...": this model's drawings shrunk with these set (each key checked now) */
+            ShrinkOpt t0; int bad; snprintf(m->shrink, sizeof m->shrink, "%s", v); shrink_defaults(&t0);
+            if ((bad = model_shrink_apply(&t0, m->shrink))) vlog(VLOG_WARN, "models", "%s: %d unknown key(s) in the shrink line for %s: %s", p, bad, m->id, v);
         }
         else if (!strcmp(k, "file")) {
             MFile f; memset(&f, 0, sizeof f);
@@ -214,7 +230,9 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
     }
     shrink_size(o, 16, 16, &W, &H);
-    { ShrinkOpt oo = *o; outline_for(&oo, s->src);
+    { ShrinkOpt oo = *o;
+      if (s->model >= 0 && s->model < S.nm && S.m[s->model].shrink[0]) model_shrink_apply(&oo, S.m[s->model].shrink);   /* Iris's own keys */
+      outline_for(&oo, s->src);
       out = xmalloc(128 * 128 * 4);
       { int fw, fh; const unsigned char *fp = fit_for(s->src, &oo, &fw, &fh);
         if (shrink(s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen); else s->gen = gen; }

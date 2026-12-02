@@ -225,3 +225,18 @@ sd img sample.steps 30
 sd img sample.method euler_a
 sd img sample.guidance.txt_cfg 6.0
 sd img negative_prompt blurry, photo, realistic, 3d render, text, watermark, border, frame, shadow, several items, gradient background
+
+model iris
+name Iris 3B turbo
+licence https://www.apache.org/licenses/LICENSE-2.0 Apache 2.0
+note Iris-3B turbo (speridlabs): 4 steps, built-in engine. More detail; more lone pixels (about 17 % vs 7 %); sometimes draws small. Shrunk with its own tested settings (fair test 2026-12-02).
+prompt tags
+file diffusion_models iris-3b-turbo.safetensors 5975089200 https://huggingface.co/speridlabs/iris-3b/resolve/main/turbo/model.safetensors 7148dbba3117567e34c86fadaae6e10325feb2c0ff3f43fe4938c15c75b356e1
+file text_encoders qwen3vl_4b_bf16.safetensors 8875719384 https://huggingface.co/Comfy-Org/Mage-Flow/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors 36f3ff447ef59201722e8f9ce6020c9819fdcfba6aa2608c4e09b1c0ce114e34
+shrink method=0 orphans=0 jaggies=0 accents=0 peel=1 flood=1 bg_dist=140 edgestray=1 outline=4 othin=1
+sd ctx diffusion_model_path files:diffusion_models/iris-3b-turbo.safetensors
+sd ctx llm_path files:text_encoders/qwen3vl_4b_bf16.safetensors
+sd image init
+sd strength 70
+sd img sample.steps 4
+sd img sample.guidance.txt_cfg 1.0

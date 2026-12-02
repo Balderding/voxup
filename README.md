@@ -236,6 +236,11 @@ option names), or both. Adding a model is a block in models.txt (and a graph fil
 | joyai | JoyAI-Image-Edit | 40 | | yes |
 | omnigen2 | OmniGen2 | 20 | | yes |
 | sdxlpix | Stable Diffusion XL 1.0 + Pixel Art XL LoRA (repaints the picture) | 30 | yes | yes |
+| iris | Iris-3B turbo: more detail, more lone pixels (about 17 % vs 7 %), sometimes draws small | 4 | yes | |
+
+A `shrink KEY=VALUE ...` line in a model's block sets those shrink settings over yours, for that model's drawings only.
+Iris has one: its settings were fixed before a fair test on 12 items it was not tuned on, where it matched the originals
+better than ERNIE turbo (local notes, 2026-12-02). ERNIE turbo stays the one recommended.
 
 Each model's own licence applies to its files (see their Hugging Face pages, linked in models.txt).
 
