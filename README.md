@@ -201,7 +201,14 @@ one row (**N more models to get...**). The window comes back where and as big as
 - **Pictures: The game's / Inbox**: the inbox takes pictures sent from elsewhere (for example a picture-finding tool
   that saves `TITLE.png` and `TITLE.LICENSE.txt` into `out\inbox` beside voxup.exe). **Inbox** takes each new 16 x 16
   .png into a set of its own (`out\inbox-set`: numbered sprites, its names, its licences) and shows it; anything else is
-  named in the Problem line with the reason. Keeps go to `out\inbox-set\kept`, each with its licence beside it; the
+  named in the Problem line with the reason.
+  - A picture is taken only when its `TITLE.LICENSE.txt` has a `License :` line naming CC0 or CC-BY (also written
+    "CC BY" or "CC Attribution").
+  - Refused: NC, ND, SA (ShareAlike), GPL, "see page", and any other or unknown licence (e.g. "Public Domain" alone,
+    OGA).
+  - A picture whose licence file has not arrived yet waits, and is taken once it is there.
+
+  Keeps go to `out\inbox-set\kept`, each with its licence beside it; the
   game's folders are never touched while the inbox is shown. **The game's** goes back.
 
 ## The models
