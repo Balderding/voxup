@@ -12,6 +12,8 @@
 #   --model        a model id that is ready there (its files present); only its name is used, nothing is drawn
 #   --base-exe     an earlier voxup.exe: Keep must write byte-identical files to it (with the new options off)
 #   --pick         a work folder with drawings: --shrinkcheck on it (read only)
+#   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus
+#   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus beside it
 #   --pngcheck     tests\pngcheck.c built against uwr's png.c: the indexed keep decoded by the game's own reader
 # Exit code 0 when every check passed; each check prints PASS / FAIL / SKIP lines.
 import argparse, hashlib, os, shutil, struct, subprocess, sys, time, zlib
@@ -302,7 +304,23 @@ def t_poll():
     report("inbox poll under 1 ms with 500 entries", cached < 1.0 and "(0 waiting)" in w, w)
 
 
-CHECKS = {"poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def t_unit():
+    table = os.path.join(os.path.dirname(os.path.abspath(__file__)), "licences.txt")
+    r = subprocess.run([A.exe, "--unitcheck", table], capture_output=True, text=True, creationflags=HIDDEN)
+    lines = r.stdout.strip().splitlines()
+    for l in lines:
+        if l.startswith("FAIL"): print("      ", l)
+    report("--unitcheck (licence table, indexed PNG, token hosts, settings, pick.ini)", r.returncode == 0 and lines and lines[-1].endswith(" 0 failed"), lines[-1] if lines else "no output")
+
+
+def t_golden():
+    if not A.golden: return report("--goldencheck", None, "no --golden")
+    r = subprocess.run([A.exe, "--goldencheck", A.golden], capture_output=True, text=True, creationflags=HIDDEN)
+    last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    report("--goldencheck (the start set, every preset, outline 5, EGA ...)", r.returncode == 0 and last.endswith(" 0 differ") and not last.startswith("0 "), last)
+
+
+CHECKS = {"unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch}
 
 
@@ -310,9 +328,9 @@ def main():
     global A
     ap = argparse.ArgumentParser()
     for k in ("exe", "work", "sprites", "models", "model-files", "model"): ap.add_argument("--" + k, required=True)
-    for k in ("base-exe", "pick", "pngcheck", "only"): ap.add_argument("--" + k)
+    for k in ("base-exe", "pick", "pngcheck", "golden", "only"): ap.add_argument("--" + k)
     A = ap.parse_args()
-    for k in ("exe", "work", "sprites", "models", "model_files", "base_exe", "pick", "pngcheck"):
+    for k in ("exe", "work", "sprites", "models", "model_files", "base_exe", "pick", "pngcheck", "golden"):
         if getattr(A, k): setattr(A, k, os.path.abspath(getattr(A, k)))
     os.makedirs(A.work, exist_ok=True)
     t0 = time.time()

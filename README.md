@@ -306,6 +306,9 @@ to a .cmd that puts it there). It builds `voxup.exe` beside it, drawing with Com
   e.g. `set OUTEXE=work\voxup-test.exe` and `set OBJDIR=work\obj`.
 - A voxup.exe that is running is never overwritten: the build stops before compiling and says so.
 - `tests\run_all.py` runs the hidden self-tests against such a test build; `tests\README.md` says how.
+- `voxup --unitcheck tests\licences.txt` checks the pure parts on their own.
+- `voxup --goldencheck MANIFEST` makes a frozen corpus again with the settings people use, and compares each sprite's
+  pixel hash. `--goldenmake IN OUT` fills a manifest in.
 
 ### The built-in engine
 `build.cmd sd` builds voxup with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT) inside,

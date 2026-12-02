@@ -1,0 +1,35 @@
+# The inbox licence lock's table (voxup --unitcheck tests\licences.txt). A line: VERDICT|LICENCE[|more fields]
+# VERDICT is voxup's: take or refuse. Fields after the second are free for other tools that share this table
+# (pixelhunter's own verdict, for one); voxup reads only the first two. "(none)" = a licence file with no License line.
+take|CC0
+take|CC0-1.0
+take|CC0 Public Domain
+take|CC0 / Public Domain
+take|CC-BY 4.0
+take|CC-BY 3.0
+take|CC BY
+take|CC Attribution
+take|CC0 + CC-BY
+take|CC-BY / CC0
+take|OGA-BY 3.0
+take|Public Domain
+take|Public Domain Mark
+refuse|CC-BY-SA 3.0
+refuse|CC Attribution-ShareAlike
+refuse|CC-BY-NC 4.0
+refuse|CC-BY-NC-SA
+refuse|CC-BY-ND 4.0
+refuse|CC Attribution-NoDerivs
+refuse|GPL
+refuse|GPL / CC-BY-SA
+refuse|CC-BY-SA / GPL
+refuse|CC (see page)
+refuse|CC
+refuse|OGA
+refuse|Public
+refuse|MIT
+refuse|Unknown
+refuse|Public Domain (check)
+refuse|CC0 (unverified)
+refuse|CC-BY?
+refuse|(none)

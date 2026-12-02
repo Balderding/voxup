@@ -18,8 +18,23 @@ run:    python -E -P tests\run_all.py --exe work\voxup-test.exe --work work\test
 
 It exits 0 when every check passed; each check prints PASS, FAIL or SKIP.
 
+`--unitcheck` checks five things:
+- the licence lock against the table;
+- the indexed PNG round trip and its fallbacks;
+- the Hugging Face token's hosts;
+- every shrink setting's set, get and clamp;
+- the pick.ini round trip.
+
+`licences.txt` is the licence lock's table: `take|LICENCE` or `refuse|LICENCE`, one per line. Fields after the
+second are free for other tools that share it.
+
+A golden manifest's lines are `DRAWING|ORIGINAL|SETTINGS|SHA256`, with paths relative to the manifest. Write the
+lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once with a known-good build to fill them in.
+
 | Check | What it proves |
 |---|---|
+| unit | `voxup --unitcheck tests\licences.txt` checks five things (below) |
+| golden | `voxup --goldencheck MANIFEST` (with `--golden`): a frozen corpus through the start set, every preset, outline 5, the EGA palette and more, against the sprites' pixel hashes as made once |
 | poll | the inbox's 2 s poll stays under 1 ms with 500 entries (imported.txt cached) |
 | half | a half-copied picture or licence waits and is taken once complete; an old broken one is refused |
 | shrinkcheck | the standard pipeline is unchanged |
