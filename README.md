@@ -117,13 +117,14 @@ Everything is one click or one key away:
 | click a picture | look at it large (the right panel shows it) |
 | double-click, **Enter** or **K** | keep it |
 | right-click, **Delete** or **X** | throw it out and draw a new one in its place (it stays out when the item is loaded again; its files stay) |
+| **N** | throw it out with **no** new one drawn, and go to the next picture (a fast cull costs no drawing time; it stays out when the item is loaded again; **Ctrl+Z** brings it back) |
 | **Space**, or **Ctrl+Enter** (also while typing) | draw / new seeds |
 | click a picture on the left | the models draw from it |
 | **Esc** | stop (and stop the queue) |
 | arrow keys | choose a picture in the round |
 | **PgUp** / **PgDn** | item before / after (only the items the Find box lets through) |
 | **Home** / **End** (or `,` `.`) | earlier / later round |
-| **Ctrl+Z** | undo: the last keep or setting change, then the one before (this session) |
+| **Ctrl+Z** | undo: the last keep, setting change or N, then the one before (this session) |
 | **Ctrl+Left** / **Ctrl+Right** (or **Ctrl+[** / **Ctrl+]**) | fold or open the left / right panel |
 | **Ctrl+F** or **/** | the Find box |
 | **Q** / **R** | this item on or off the queue / run the queue |
@@ -264,7 +265,7 @@ In pipeline order (`src/shrink.c`, sources in its header):
   settings into `OUTDIR\NNN-*.png`, to measure settings against each other.
 - `voxup --shrinkcheck DIR`: the pipeline with its standard settings against `--to32` on every drawing in
   `DIR\NNN\*-sSEED.png` (they must be equal).
-- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
+- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
   the window off screen, never shown; it can get a model, draw, set shrink settings, press Keep (into
   `work-selftest\selftest-game`) and undo it, use the Find box, throw picture N out, and press keys (Windows key
   codes, e.g. 34 PgDn, 82 R), click the mouse (N: 1 click, 2 double-click, 3 right-click; never into the real game folders), then writes the window's picture.
@@ -272,6 +273,8 @@ In pipeline order (`src/shrink.c`, sources in its header):
   the hidden window), `--fold` a side folded, `--dpi` the window as on a monitor of that DPI, `--type` text typed into the box clicked last, `--contrast` each text
   colour's contrast in the log, `--pick-folder` the folder picker's answer, `--accept-licence` the licence click,
   `--novulkan` as if the graphics driver had no Vulkan.
+  `--fake-draw MS` draws with no engine and no GPU: each picture is a wait, then the model's own input picture saved as
+  the drawing. `--cull N` presses N (throw out, no new one) on N finished pictures while the round still draws.
 - `voxup IN.raw OUT.raw [switches]`: the older voxel upscaler (`src/voxup.c`).
 
 ## Building

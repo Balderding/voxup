@@ -571,7 +571,8 @@ enum { ST_EMPTY, ST_WAIT, ST_DRAW, ST_DONE, ST_FAIL, ST_STOP };
 /* src: what the model was given, so the drawing is shrunk into that picture's box (FROM_UP: the upright one) */
 enum { FROM_TOOL, FROM_UP, FROM_ORIG };
 typedef struct { int model; unsigned seed; int src; volatile int st; unsigned char *res; int rw, rh; volatile LONG gen; HBITMAP bm; LONG bmgen;
-                 unsigned char *drw; int dw, dh; char err[200]; } Shot;
+                 unsigned char *drw; int dw, dh; char err[200];
+                 int hid; } Shot;     /* hid: thrown out with N (no new one drawn): an empty cell until Ctrl+Z or the item is loaded again */
 #define MAXSHOT 40
 typedef struct { int n; Shot s[MAXSHOT]; } Round;
 #define MAXR 200
@@ -613,7 +614,9 @@ static struct {
     int show_flags, pv_nflags;                  /* 6.4: mark lone pixels and uneven steps on the chosen sprite; how many */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
-    struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; } undo[64]; int nundo;   /* own: the item's own settings were changed */   /* B5: 1 a keep, 2 the settings before a change */
+    struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; } undo[64]; int nundo;
+    struct { int item, round, k, model; unsigned seed, seq; } cull[64]; int ncull; unsigned useq;   /* N's throw-outs: their own undo stack, so
+                                                    they never push a keep off the other one; seq orders the two for Ctrl+Z */   /* own: the item's own settings were changed */   /* B5: 1 a keep, 2 the settings before a change */
     char keptinfo[200];
     volatile LONG busy, stop; int drawing_round;
     CRITICAL_SECTION cs; char status[600];
@@ -1167,6 +1170,15 @@ static void item_opt_toggle(void) {         /* "These settings for this item onl
     S.opt = S.gopt; status("%03d uses the common settings again (its own are kept in shrink-off.txt).", S.item);
 }
 
+/* rejected.txt (each line wrapped in \n): "MODEL SEED" throws a picture out, "UNREJECT MODEL SEED" (Ctrl+Z after N)
+   brings it back; the last of the two for that picture wins */
+static int rejected_now(const char *rj, const char *m, unsigned seed) {
+    char a[64], b[80]; const char *p, *la = NULL, *lb = NULL;
+    snprintf(a, sizeof a, "\n%s %u\n", m, seed); snprintf(b, sizeof b, "\nUNREJECT %s %u\n", m, seed);
+    for (p = rj; (p = strstr(p, a)); p++) la = p;
+    for (p = rj; (p = strstr(p, b)); p++) lb = p;
+    return la && (!lb || la > lb);
+}
 /* an item: its pictures, description, and the rounds made before (rounds.txt: "ROUND MODEL SEED [upright]"; the
    pictures thrown out are in rejected.txt, "MODEL SEED", and not shown) */
 static void choose(int pos) {
@@ -1208,8 +1220,8 @@ static void choose(int pos) {
         for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) {
             int rd, mi; char m[24], src[16] = "", key[48]; unsigned seed; Shot s; char sp[MAX_PATH];
             if (sscanf(l, "%d %23s %u %15s", &rd, m, &seed, src) < 3 || rd < 0 || rd >= MAXR) continue;
-            snprintf(key, sizeof key, "\n%s %u\n", m, seed);
-            if (rj && strstr(rj, key)) continue;        /* thrown out */
+            if (rj && rejected_now(rj, m, seed)) continue;        /* thrown out (the last line for it wins) */
+            (void)key;
             if ((mi = find_model(m)) < 0) { if (!nunk++) snprintf(unk, sizeof unk, "%s", m); continue; }
             memset(&s, 0, sizeof s); s.model = mi; s.seed = seed; s.src = !strcmp(src, "upright") ? FROM_UP : FROM_TOOL;
             shotpath(item, &s, 1, sp, sizeof sp);
@@ -1492,6 +1504,8 @@ static int vk_there(void) {
 }
 static volatile LONG SD_LOADING;     /* inside sd_ctx_create: it cannot be stopped, so quitting does not wait for it */
 static int TEST_LOADSLEEP;           /* self-test --load-sleep MS: a wait in place of loading (no engine, no GPU) */
+static int TEST_FAKEDRAW;            /* self-test --fake-draw MS: each picture is a wait, then the model's own input
+                                        picture saved as the drawing (no engine, no GPU) */
 static int sd_load(int model) {
     Model *M = &S.m[model]; sd_ctx_opt_t *o; int i; char v[MAX_PATH + 600]; sd_status_t st;
     if (SDX && SDX_MODEL == model) return 1;
@@ -1518,6 +1532,12 @@ static int sd_load(int model) {
 static void draw_one_sd(int item, int round, Shot *s, const char *desc, const char *tmpl, const unsigned char *pic) {
     Model *M = &S.m[s->model]; char prompt[12000], v[MAX_PATH + 600]; sd_img_gen_opt_t *o = NULL; sd_result_t *r = NULL;
     sd_tensor_t *in = NULL; const sd_tensor_t *im; int64_t shape[3] = { 3, 1024, 1024 }; sd_status_t st; int i, ok = 0;
+    if (TEST_FAKEDRAW) {
+        Buf png = { 0 }; Sleep((DWORD)TEST_FAKEDRAW);
+        if (S.stop) { s->st = ST_STOP; return; }
+        stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
+        finish_shot(item, round, s, png.p, png.n); free(png.p); (void)desc; (void)tmpl; return;
+    }
     if (!sd_load(s->model)) { snprintf(s->err, sizeof s->err, "the built-in engine could not load %s", M->name); s->st = ST_FAIL; return; }
     make_prompt(tmpl, desc, prompt, sizeof prompt);
     if (!(o = sd_img_gen_opt_create()) || !(in = sd_tensor_create(SD_TENSOR_U8, 3, shape, pic, 1024 * 1024 * 3))) goto fail;
@@ -1725,7 +1745,7 @@ static void opt_check(void) {
             InterlockedIncrement(&S.optgen); kick_reshape(); if (S.own_opt) item_opt_save(S.item);
             if (!UNDOING && last_item == S.item && (GetTickCount() - last_t > 700 || !S.nundo || S.undo[S.nundo - 1].kind != 2)) {
                 int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-                u = S.nundo++; S.undo[u].kind = 2; S.undo[u].item = S.item; S.undo[u].opt = last; S.undo[u].own = S.own_opt;     /* the settings from before */
+                u = S.nundo++; S.undo[u].kind = 2; S.undo[u].item = S.item; S.undo[u].opt = last; S.undo[u].own = S.own_opt; S.undo[u].seq = ++S.useq;     /* the settings from before */
             }
             last_t = GetTickCount();
         }
@@ -1738,6 +1758,7 @@ static void keep(void) {
     if (S.sel < 0 || S.cur >= S.nr || S.sel >= S.r[S.cur].n) return;
     s = &S.r[S.cur].s[S.sel];
     if (s->st != ST_DONE) return;
+    if (s->hid) { status("That picture is thrown out (Ctrl+Z brings it back)."); return; }
     opt_check();
     if (s->gen != S.optgen) {      /* not yet remade with the settings as they are: remade now, so Keep writes what the
                                       settings say (review A10); the reshaper is stopped first, then goes on */
@@ -1790,7 +1811,7 @@ static void keep(void) {
     S.kept[S.item] = 1; read_kept(S.item);
     S.undo_item = S.item; snprintf(S.undo_stamp, sizeof S.undo_stamp, "%s", stamp);
     {   int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-        u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); }
+        u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; }
     S.nkeeps++;
     if (ok) status("Kept %s seed %u as %03d's new picture (%s%s).", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "");
     else status("Keep failed for part of it: %s", vlog_last());
@@ -1823,9 +1844,12 @@ static void undo_keep(void) {
 }
 
 /* Ctrl+Z: the last thing done this session, a keep or a setting change (B5) */
+static void uncull(void);
+static int cull_newer(void) { return S.ncull && (!S.nundo || S.cull[S.ncull - 1].seq > S.undo[S.nundo - 1].seq); }
 static void undo_any(void) {
     int u;
-    if (!S.nundo || S.busy) return;
+    if ((!S.nundo && !S.ncull) || S.busy) return;
+    if (cull_newer()) { uncull(); return; }
     u = --S.nundo;
     if (S.undo[u].kind == 1) {
         S.undo_item = S.undo[u].item; memcpy(S.undo_had, S.undo[u].had, sizeof S.undo_had); snprintf(S.undo_stamp, sizeof S.undo_stamp, "%s", S.undo[u].stamp);
@@ -1837,8 +1861,9 @@ static void undo_any(void) {
     } else status("That setting change was on item %03d: go there to undo it.", S.undo[u].item), S.nundo++;
 }
 static const char *undo_what(char *b, size_t n) {
-    if (!S.nundo) { b[0] = 0; return b; }
-    if (S.undo[S.nundo - 1].kind == 1) snprintf(b, n, "Undo the keep of %03d (Ctrl+Z)", S.undo[S.nundo - 1].item);
+    if (!S.nundo && !S.ncull) { b[0] = 0; return b; }
+    if (cull_newer()) snprintf(b, n, "Bring back the thrown-out picture (Ctrl+Z)");
+    else if (S.undo[S.nundo - 1].kind == 1) snprintf(b, n, "Undo the keep of %03d (Ctrl+Z)", S.undo[S.nundo - 1].item);
     else if (!(S.undo[S.nundo - 1].item == S.item || (!S.undo[S.nundo - 1].own && !S.own_opt)))     /* undo_any's own test (review 4, P3-7) */
         snprintf(b, n, "Undo the setting change on %03d (go to it)", S.undo[S.nundo - 1].item);
     else snprintf(b, n, "Undo the setting change (Ctrl+Z)");
@@ -1929,6 +1954,7 @@ static void redraw_one(int k) {
     R = &S.r[S.cur]; if (k < 0 || k >= R->n) return;
     s = &R->s[k];
     if (s->st == ST_DRAW || s->st == ST_WAIT) return;
+    if (s->hid) { status("That picture is thrown out already (Ctrl+Z brings it back)."); return; }
     if (S.busy && S.drawing_round != S.cur) { status("Another round is drawing: throw this one out when it is done."); return; }
     if (!S.m[s->model].ready) { status("%s is not on this computer any more.", S.m[s->model].name); return; }
     stop_reshape();
@@ -1956,6 +1982,38 @@ static void redraw_one(int k) {
     }
     th = CreateThread(NULL, 0, worker, NULL, 0, NULL);
     if (th) CloseHandle(th); else { InterlockedExchange(&S.busy, 0); status("Could not start the drawing thread: %s", vlog_errno()); }
+}
+
+/* ---------------------------------------------------------------- N: one picture thrown out with NO new one drawn
+   (a fast cull queues no GPU work), and the next picture chosen. Only a finished picture (one drawing or waiting: refused).
+   It is marked hidden in place, never taken out of the round, so the drawing thread, the reshaper and the choice keep
+   their places, also while the round is still drawing. rejected.txt keeps it out when the item is loaded again; Ctrl+Z
+   writes "UNREJECT MODEL SEED" and shows it again. */
+static void cull_one(int k) {
+    Round *R; Shot *s; char p[MAX_PATH], l[80]; int j, c;
+    if (!S.nr || S.cur >= S.nr) return;
+    R = &S.r[S.cur]; if (k < 0 || k >= R->n) { status("Choose a picture first (click it or use the arrow keys), then N throws it out."); return; }
+    s = &R->s[k];
+    if (s->st == ST_DRAW || s->st == ST_WAIT) { status("Picture %d is still being drawn: throw it out when it is done.", k + 1); return; }
+    if (s->st != ST_DONE || s->hid) return;
+    itemdir(S.item, p, sizeof p); strcat(p, "\\rejected.txt"); snprintf(l, sizeof l, "%s %u", S.m[s->model].id, s->seed); append_line(p, l);
+    s->hid = 1;
+    if (S.ncull == 64) { memmove(&S.cull[0], &S.cull[1], sizeof S.cull[0] * 63); S.ncull--; }   /* only culls fall off this stack */
+    c = S.ncull++; S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq;
+    S.pv_for = -1; S.cmp_for = -1; S.sel = -1;
+    for (j = 1; j < R->n; j++) { int q = (k + j) % R->n; if (R->s[q].st == ST_DONE && !R->s[q].hid) { S.sel = q; break; } }
+    vlog(VLOG_INFO, "pick", "%03d: %s seed %u thrown out (N)", S.item, S.m[s->model].id, s->seed);
+    status("Picture %d thrown out, no new one drawn (Ctrl+Z brings it back).", k + 1);
+}
+static void uncull(void) {
+    char p[MAX_PATH], l[96]; int c = --S.ncull, it = S.cull[c].item, rd = S.cull[c].round, k = S.cull[c].k;
+    itemdir(it, p, sizeof p); strcat(p, "\\rejected.txt");
+    snprintf(l, sizeof l, "UNREJECT %s %u", S.m[S.cull[c].model].id, S.cull[c].seed); append_line(p, l);
+    vlog(VLOG_INFO, "undo", "%03d: %s seed %u brought back", it, S.m[S.cull[c].model].id, S.cull[c].seed);
+    if (it == S.item && rd < S.nr && k < S.r[rd].n && S.r[rd].s[k].hid && S.r[rd].s[k].seed == S.cull[c].seed && S.r[rd].s[k].model == S.cull[c].model) {
+        S.r[rd].s[k].hid = 0; S.cur = rd; S.sel = k; S.pv_for = -1; S.cmp_for = -1; kick_reshape();
+        status("Picture %d is back.", k + 1);
+    } else status("%03d's thrown-out picture comes back when %03d is shown again.", it, it);
 }
 
 /* ---------------------------------------------------------------- Compare: the chosen drawing through every preset,
@@ -2018,6 +2076,11 @@ static void move_sel(int dx, int dy) {
     k = S.sel < 0 ? 0 : S.sel + dx + dy * (S.per > 0 ? S.per : 5);     /* up/down: a row of the grid as it is laid out now */
     if (k < 0) k = 0;
     if (k >= R->n) k = R->n - 1;
+    {   int d = dx + dy < 0 ? -1 : 1, q;      /* a thrown-out cell (N) is stepped over */
+        for (q = k; q >= 0 && q < R->n && R->s[q].hid; q += d) ;
+        if (q < 0 || q >= R->n) for (q = k; q >= 0 && q < R->n && R->s[q].hid; q -= d) ;
+        if (q < 0 || q >= R->n) return;
+        k = q; }
     S.sel = k; if (S.tab == 1) S.tab = 0;
 }
 static void fold_set(int side, int f);
@@ -2034,7 +2097,8 @@ static int hotkey(int vk) {
     case VK_SPACE: if (!busy) start_round(); return 1;
     case VK_RETURN: case 'K': if (!ctrl) keep_next(); return 1;
     case VK_DELETE: case 'X': redraw_one(S.sel); return 1;
-    case 'Z': if (ctrl && !busy) undo_any(); else if (ctrl && S.nundo) status("Undo after the round is drawn, or Esc to stop it first."); return ctrl;
+    case 'N': if (!ctrl) cull_one(S.sel); return !ctrl;
+    case 'Z': if (ctrl && !busy) undo_any(); else if (ctrl && (S.nundo || S.ncull)) status("Undo after the round is drawn, or Esc to stop it first."); return ctrl;
     case VK_ESCAPE: if (busy && !S.stop) { InterlockedExchange(&S.stop, 1); status("Stopping after this picture...");
 #if SD_BUILT
                         if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);
@@ -2996,7 +3060,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             nk_label_colored(ctx, S.keys_open ? "- Keys (click to fold)" : S.ing >= 420 ? "+ Keys: Space draws, Enter keeps, Esc stops (click for all)" : "+ Keys (click)", NK_TEXT_LEFT, DIM);
             if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, kb, nk_true)) S.keys_open = !S.keys_open;
             if (S.keys_open) {
-                nk_ext_wrap_label(ctx, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   Space / Ctrl+Enter: draw   Esc: stop", DIM, S.ing);
+                nk_ext_wrap_label(ctx, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   N: throw out, no new one (next)   Space / Ctrl+Enter: draw   Esc: stop", DIM, S.ing);
                 nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets", DIM, S.ing);
             }
         }
@@ -3014,7 +3078,12 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                     int z; EnterCriticalSection(&S.cs); z = 128 / (s->rw > s->rh ? s->rw : s->rh); if (z < 1) z = 1;
                     if (s->bm) DeleteObject(s->bm); s->bm = mkbmp(s->res, s->rw, s->rh, z, 0); s->bmgen = s->gen; LeaveCriticalSection(&S.cs);
                 }
-                if (s->st == ST_DONE && s->bm) {
+                if (s->hid) {         /* thrown out with N: an empty cell until Ctrl+Z */
+                    const char *m = "thrown out (Ctrl+Z)";
+                    nk_fill_rect(cv, nk_rect(b.x, b.y, 128, 128), 0, nk_rgb(36, 38, 44));
+                    nk_draw_text(cv, nk_rect(b.x + 8, b.y + 54, 120, 20), m, (int)strlen(m), f, nk_rgb(36, 38, 44), DIM);
+                }
+                else if (s->st == ST_DONE && s->bm) {
                     int z = 128 / (s->rw > s->rh ? s->rw : s->rh), iw, ih; struct nk_image im; if (z < 1) z = 1; iw = s->rw * z; ih = s->rh * z;
                     nk_fill_rect(cv, nk_rect(b.x, b.y, 128, 128), 0, nk_rgb(64, 68, 77));
                     im = nkimg(s->bm, iw, ih); nk_draw_image(cv, nk_rect(b.x + (128 - iw) / 2, b.y + (128 - ih) / 2, (float)iw, (float)ih), &im, nk_rgb(255, 255, 255));
@@ -3046,9 +3115,9 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                     if (nk_input_is_mouse_hovering_rect(&ctx->input, nk_rect(b.x, b.y + 128, 128, 36))) { char tt[96]; snprintf(tt, sizeof tt, "%s, seed %u", S.m[s->model].name, s->seed); nk_ext_tooltip(ctx, tt); }
                 }
                 if (S.sel == k) nk_stroke_rect(cv, nk_rect(b.x - 3, b.y - 3, 134, 134), 0, 3, TEAL2);
-                if (ws == NK_WIDGET_VALID && s->st == ST_DONE && nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, b)) { S.sel = k; if (S.tab == 1) S.tab = 0; }
-                if (ws == NK_WIDGET_VALID && s->st == ST_DONE && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_DOUBLE, b, nk_true)) dbl = k;
-                if (ws == NK_WIDGET_VALID && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_RIGHT, b, nk_true)) rclick = k;
+                if (ws == NK_WIDGET_VALID && s->st == ST_DONE && !s->hid && nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, b)) { S.sel = k; if (S.tab == 1) S.tab = 0; }
+                if (ws == NK_WIDGET_VALID && s->st == ST_DONE && !s->hid && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_DOUBLE, b, nk_true)) dbl = k;
+                if (ws == NK_WIDGET_VALID && !s->hid && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_RIGHT, b, nk_true)) rclick = k;
                 if (s->st == ST_FAIL && nk_input_is_mouse_hovering_rect(&ctx->input, b)) nk_ext_tooltip(ctx, s->err);
             }
         }
@@ -3091,11 +3160,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The model's drawing", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_draw) nk_image(ctx, nkimg(S.pv_draw, 192, 192));
-            if (S.nundo) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
+            if (S.nundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
             s_check(ctx, "After Keep: the next new item", &S.auto_next);
         } else {
             nk_label_colored(ctx, "Click a picture to choose it (or the arrow keys).", NK_TEXT_LEFT, DIM);
-            if (S.nundo) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
+            if (S.nundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
             s_check(ctx, "After Keep: the next new item", &S.auto_next); nk_layout_row_dynamic(ctx, 20, 1);
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The original", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_orig) nk_image(ctx, nkimg(S.pv_orig, 192, 192));
@@ -3344,7 +3413,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -3353,6 +3422,8 @@ static int gui(int argc, char **argv) {
             if (!strcmp(argv[i], "--draw")) { while (i + 2 < argc && argv[i + 1][0] != '-' && ndraw < 2 * MAXM - 1) { draws[ndraw++] = argv[i + 1]; draws[ndraw++] = argv[i + 2]; i += 2; } }
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
+            else if (!strcmp(argv[i], "--fake-draw") && i + 1 < argc) TEST_FAKEDRAW = atoi(argv[++i]);     /* drawing = a wait + the input picture (no GPU) */
+            else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
             else if (!strcmp(argv[i], "--inbox")) test_inbox = 1;                  /* take the sent pictures and show the inbox set */
             else if (!strcmp(argv[i], "--dpi-move") && i + 1 < argc) test_dpi_move = atoi(argv[++i]);   /* moved to a monitor of that DPI */
@@ -3509,6 +3580,13 @@ static int gui(int argc, char **argv) {
         nk_gdi_render(nk_rgb(30, 32, 38));
         frames++;
         if (shot && test_quit_loading && SD_LOADING) { vlog(VLOG_INFO, "selftest", "closing while a model loads"); break; }
+        if (shot && test_cull && S.busy && S.nr && S.drawing_round == S.cur) {   /* N while the round still draws */
+            Round *R = &S.r[S.cur]; int q, waiting = 0;
+            for (q = 0; q < R->n; q++) waiting += R->s[q].st == ST_WAIT;
+            for (q = 0; q < R->n && waiting; q++) if (R->s[q].st == ST_DONE && !R->s[q].hid) {
+                vlog(VLOG_INFO, "selftest", "N on picture %d (%s seed %u), %d still waiting", q + 1, S.m[R->s[q].model].id, R->s[q].seed, waiting);
+                S.sel = q; cull_one(q); test_cull--; break; }
+        }
         if (shot && !S.busy && !S.dl_busy && !S.rs_busy && !S.qrun && frames > 3) {
             if (ntest_clk) {   /* the mouse as the window gets it: moved there, then the button(s) */
                 static int kc, ph; static const UINT SEQ[4][5] = { { 0 }, { WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, 0 },
@@ -3529,7 +3607,8 @@ static int gui(int argc, char **argv) {
             if (ntest_keys) { static int kk; PostMessageA(S.wnd, WM_KEYDOWN, (WPARAM)test_keys[kk], 0); vlog(VLOG_INFO, "selftest", "key %d pressed", test_keys[kk]); if (++kk == ntest_keys) ntest_keys = 0; continue; }
             if (test_redraw >= 0 && S.nr) { redraw_one(test_redraw); test_redraw = -1; continue; }
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
-            if (S.nr && S.sel < 0) { for (i = 0; i < S.r[S.cur].n; i++) if (S.r[S.cur].s[i].st == ST_DONE) { S.sel = i; break; } if (S.sel >= 0) continue; }
+            if (S.nr && S.sel < 0) { for (i = 0; i < S.r[S.cur].n; i++) if (S.r[S.cur].s[i].st == ST_DONE && !S.r[S.cur].s[i].hid) { S.sel = i; break; } if (S.sel >= 0) continue; }
+            if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
             if (test_keep && S.sel >= 0) {
                 static char g0[MAX_PATH], g1[MAX_PATH];
