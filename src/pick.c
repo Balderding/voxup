@@ -2720,6 +2720,8 @@ static int inbox_licence(const char *licpath, char *why, size_t n) {
     }
     if (bad) { snprintf(why, n, "its licence \"%s\" limits use (NC, ND, SA or GPL)", val); return 0; }
     if (vague) { snprintf(why, n, "its licence \"%s\" is not stated (see page / unknown)", val); return 0; }
+    if (ci_has(val, "(check)") || ci_has(val, "unverified") || strchr(val, '?')) {     /* pixelhunter's "not sure" marks (its G13) */
+        snprintf(why, n, "its licence \"%s\" is marked not sure ((check) / unverified / ?)", val); return 0; }
     if (has0 || (hascc && hasby) || (hasoga && hasby)) { snprintf(why, n, "%s", val); return 1; }
     if (haspub && hasdom) { snprintf(why, n, "PD (%s)", val); return 1; }      /* MCP 12-01: free to use; recorded as PD, not CC0 */
     snprintf(why, n, "its licence \"%s\" is not CC0, CC-BY, OGA-BY or Public Domain", val); return 0;

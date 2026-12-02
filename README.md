@@ -204,7 +204,8 @@ one row (**N more models to get...**). The window comes back where and as big as
   named in the Problem line with the reason.
   - A picture is taken only when its `TITLE.LICENSE.txt` has a `License :` line naming CC0, CC-BY (also written
     "CC BY" or "CC Attribution"), OGA-BY, or Public Domain / Public Domain Mark (recorded as PD).
-  - Refused: NC, ND, SA (ShareAlike), GPL, "see page", and any other or unknown licence (e.g. "OGA" alone).
+  - Refused: NC, ND, SA (ShareAlike), GPL, "see page", a licence marked not sure ("(check)", "unverified" or "?"), and
+    any other or unknown licence (e.g. "OGA" alone).
   - A picture whose licence file has not arrived yet waits, and is taken once it is there.
 
   Keeps go to `out\inbox-set\kept`, each with its licence beside it; the
