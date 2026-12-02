@@ -303,6 +303,7 @@ to a .cmd that puts it there). It builds `voxup.exe` beside it, drawing with Com
 - `OUTEXE` sets where the exe goes, and `OBJDIR` the object files' folder. A test build while voxup is open uses its own,
   e.g. `set OUTEXE=work\voxup-test.exe` and `set OBJDIR=work\obj`.
 - A voxup.exe that is running is never overwritten: the build stops before compiling and says so.
+- `tests\run_all.py` runs the hidden self-tests against such a test build; `tests\README.md` says how.
 
 ### The built-in engine
 `build.cmd sd` builds voxup with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT) inside,

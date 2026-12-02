@@ -1,0 +1,30 @@
+# voxup's tests
+
+`run_all.py` runs voxup's hidden self-tests against a test build. Each run is hidden (no window, no focus) and below
+normal priority. There is no GPU work: the drawings come from `--fake-draw`. Everything is made in the `--work` folder.
+
+```
+build:  set OUTEXE=work\voxup-test.exe & set OBJDIR=work\obj & build.cmd sd
+run:    python -E -P tests\run_all.py --exe work\voxup-test.exe --work work\tests --sprites ORIGINALS
+            --models models --model-files MODEL_FILES --model erniet
+            [--base-exe EARLIER.exe] [--pick WORKFOLDER] [--pngcheck pngcheck.exe] [--only cull,licence,...]
+```
+
+- `--model` must be a model that is ready (its files present). Only its name is used.
+- `--base-exe`: Keep must write byte-identical files to that earlier build, with the new options off.
+- `--pick`: `--shrinkcheck` on a work folder with drawings. It only reads that folder.
+- `--pngcheck`: `pngcheck.c` built against a game's own PNG reader, which decodes the indexed keep.
+- The indexed-PNG check needs numpy and Pillow. Under `python -I` it is skipped.
+
+It exits 0 when every check passed; each check prints PASS, FAIL or SKIP.
+
+| Check | What it proves |
+|---|---|
+| shrinkcheck | the standard pipeline is unchanged |
+| cull | N during a draw, then Keep keeps the chosen seed; culled pictures stay out on reload |
+| undo | Ctrl+Z order: keep, then each cull |
+| keep_same | Keep and Keep+undo byte-identical to `--base-exe` |
+| indexed | the indexed keep, the EGA order, export and the RGBA fallback (and the game's reader) |
+| licence | the inbox licence lock on 20 planted files, and a licence that arrives late |
+| sandbox | self-tests never touch the real `out\inbox` |
+| switch | undo and the queue stay in their own set (game / inbox) |

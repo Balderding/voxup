@@ -1,0 +1,281 @@
+# tests/run_all.py: voxup's hidden self-tests in one place (MCP review 2026-12-02, items 2 and 7).
+# Every run is hidden (no window, no focus) and below normal; everything is made in the --work folder; nothing under
+# the user's own work folder or out\inbox is touched. No GPU: drawings come from --fake-draw.
+#
+#   python -I tests\run_all.py --exe TEST.exe --work SCRATCH --sprites ORIGINALS --models MODELS --model-files FILES
+#                              --model ID [--base-exe BASE.exe] [--pick PICKDIR] [--pngcheck PNGCHECK.exe] [--only NAME,...]
+#
+#   --exe          the voxup.exe to test (build one with OUTEXE=..., never over an open voxup.exe)
+#   --work         a scratch folder for the test folders (made; its test folders are replaced on each run)
+#   --sprites      the 16 x 16 originals (NNN.png); items 000, 004, 059 and 001-020 are used
+#   --models       voxup's models folder (models.txt); --model-files: where the model files are (model_files =)
+#   --model        a model id that is ready there (its files present); only its name is used, nothing is drawn
+#   --base-exe     an earlier voxup.exe: Keep must write byte-identical files to it (with the new options off)
+#   --pick         a work folder with drawings: --shrinkcheck on it (read only)
+#   --pngcheck     tests\pngcheck.c built against uwr's png.c: the indexed keep decoded by the game's own reader
+# Exit code 0 when every check passed; each check prints PASS / FAIL / SKIP lines.
+import argparse, hashlib, os, shutil, struct, subprocess, sys, time, zlib
+
+HIDDEN = 0x00004000 | 0x08000000          # BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW
+A = None
+RESULTS = []
+
+
+def report(name, ok, note=""):
+    RESULTS.append((name, ok))
+    print("%-5s %s%s" % ("PASS" if ok is True else "SKIP" if ok is None else "FAIL", name, "  " + note if note else ""), flush=True)
+
+
+def sha(p):
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
+
+
+def tree(d, skip=(".log", ".ini", ".bmp")):
+    out = {}
+    for r, _, fs in os.walk(d):
+        for f in fs:
+            if f.endswith(skip): continue
+            p = os.path.join(r, f); out[os.path.relpath(p, d)] = sha(p)
+    return out
+
+
+def folder(name, exe=None):
+    """a fresh test folder in --work with a copy of the exe and a voxup.ini of its own"""
+    T = os.path.join(A.work, name)
+    if os.path.exists(T): shutil.rmtree(T)
+    os.makedirs(T); shutil.copy(exe or A.exe, os.path.join(T, "voxup.exe"))
+    with open(os.path.join(T, "voxup.ini"), "w", encoding="utf-8") as f:
+        f.write("sprites = %s\nmodel_files = %s\nmodels = %s\nwork = %s\nitems = 320\n" % (
+            A.sprites, A.model_files, A.models, os.path.join(T, "pick")))
+    for it in (0, 4):                    # a description each: voxup draws nothing for an item without one
+        d = os.path.join(T, "pick-selftest", "%03d" % it); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "desc.txt"), "w", encoding="utf-8").write("a test item, standing straight upright")
+    return T
+
+
+def run(T, args, wait=True):
+    cmd = [os.path.join(T, "voxup.exe"), "--selftest", os.path.join(T, "shot.bmp")] + args
+    if not wait: return subprocess.Popen(cmd, creationflags=HIDDEN)
+    subprocess.run(cmd, creationflags=HIDDEN, capture_output=True)
+    p = os.path.join(T, "out", "voxup.log")
+    return open(p, encoding="utf-8", errors="replace").read().split("voxup started")[-1] if os.path.exists(p) else ""
+
+
+def seeded(name, exe=None):
+    """a test folder whose item 004 has a round of 4 stored (fake) drawings"""
+    T = folder(name, exe)
+    run(T, ["4", "--fake-draw", "100", "--draw", A.model, "4"])
+    return T
+
+
+# ---------------------------------------------------------------- the checks
+def t_shrinkcheck():
+    if not A.pick: return report("shrinkcheck", None, "no --pick")
+    r = subprocess.run([A.exe, "--shrinkcheck", A.pick], capture_output=True, text=True, creationflags=HIDDEN)
+    last = (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else ""
+    n = int(last.split()[0]) if last[:1].isdigit() else 0
+    report("shrinkcheck", r.returncode == 0 and n > 0 and " 0 differ" in last, last)
+
+
+def t_cull():
+    T = folder("cull")
+    log = run(T, ["4", "--fake-draw", "500", "--draw", A.model, "6", "--cull", "3", "--keep"])
+    culled = [l.split("seed ")[1].split(")")[0] for l in log.splitlines() if "[selftest] N on picture" in l]
+    kept = [l.split("seed ")[1].split()[0] for l in log.splitlines() if "[selftest] Keep on picture" in l]
+    kt = os.path.join(T, "pick-selftest", "keep.txt")
+    keep_line = open(kt, encoding="utf-8").read() if os.path.exists(kt) else ""
+    ok = len(culled) == 3 and kept and kept[0] not in culled and ("seed %s " % kept[0]) in keep_line and " ERR " not in log
+    report("cull during a draw, then Keep keeps the chosen seed", ok, "culled %s, kept %s" % (culled, kept))
+    log2 = run(T, ["4"])
+    rj = open(os.path.join(T, "pick-selftest", "004", "rejected.txt")).read().split()
+    report("culled pictures stay out on reload", all(c in rj for c in culled) and " ERR " not in log2)
+
+
+def t_undo_order():
+    T = folder("undo")
+    log = run(T, ["4", "--fake-draw", "300", "--draw", A.model, "4", "--cull", "2", "--keep", "--undo", "--undo", "--undo"])
+    seq = [l for l in log.splitlines() if "keep is undone" in l or "brought back" in l]
+    rj = open(os.path.join(T, "pick-selftest", "004", "rejected.txt")).read()
+    ok = len(seq) == 3 and "keep is undone" in seq[0] and rj.count("UNREJECT") == 2
+    report("Ctrl+Z order: the keep, then each cull (UNREJECT written)", ok)
+
+
+def keep_files(T):
+    g = os.path.join(T, "pick-selftest", "selftest-game")
+    return {s: (sha(os.path.join(g, s, "004.png")) if os.path.exists(os.path.join(g, s, "004.png")) else None) for s in ("data", "dist")}
+
+
+def t_keep_same():
+    if not A.base_exe: return report("Keep byte-identical to --base-exe", None, "no --base-exe")
+    src = seeded("seed_keep")
+    res = {}
+    for tag, exe in (("base", A.base_exe), ("new", A.exe)):
+        for extra in ([], ["--undo"]):
+            T = folder("keep_%s_%d" % (tag, len(extra)), exe)
+            shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
+            run(T, ["4", "--keep"] + extra); res[(tag, len(extra))] = keep_files(T)
+    ok = res[("base", 0)] == res[("new", 0)] and res[("base", 0)]["data"] and res[("base", 1)] == res[("new", 1)]
+    report("Keep and Keep+undo byte-identical to --base-exe", bool(ok))
+
+
+def png_chunks(p):
+    d = open(p, "rb").read(); i = 8; out = {}
+    while i < len(d):
+        n = struct.unpack(">I", d[i:i + 4])[0]; t = d[i + 4:i + 8].decode()
+        if struct.unpack(">I", d[i + 8 + n:i + 12 + n])[0] != zlib.crc32(d[i + 4:i + 8 + n]): raise ValueError("CRC " + t)
+        out[t] = d[i + 8:i + 8 + n]; i += 12 + n
+    return out
+
+
+def t_indexed():
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return report("indexed PNG keep", None, "needs numpy + Pillow")
+    src = seeded("seed_ix")
+
+    def keep(name, extra, noise=False):
+        T = folder("ix_" + name)
+        shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
+        if noise:
+            rng = np.random.default_rng(1); d = os.path.join(T, "pick-selftest", "004")
+            for f in os.listdir(d):
+                if f.endswith(".png") and not f.endswith("-32.png") and "-s" in f:
+                    a = np.asarray(Image.open(os.path.join(d, f)).convert("RGB")).astype(int)
+                    Image.fromarray(np.clip(a + rng.integers(-40, 41, a.shape), 0, 255).astype(np.uint8)).save(os.path.join(d, f))
+        log = run(T, ["4", "--keep"] + extra)
+        ex = os.path.join(T, "pick-selftest", "export")
+        if os.path.isdir(ex): fs = [os.path.join(ex, f) for f in os.listdir(ex)]; return fs + fs, log
+        return [os.path.join(T, "pick-selftest", "selftest-game", g, "004.png") for g in ("data", "dist")], log
+
+    def rgba(p): return np.asarray(Image.open(p).convert("RGBA"))
+
+    def same(a, b):
+        ca, cb = a[..., 3] == 0, b[..., 3] == 0
+        return bool((ca == cb).all() and (a[~ca] == b[~cb]).all())
+
+    def uwr(p):
+        if not A.pngcheck: return None
+        r = subprocess.run([A.pngcheck, p, p + ".raw"], capture_output=True, text=True, creationflags=HIDDEN)
+        if r.returncode: return False
+        w, h = map(int, r.stdout.split()); return np.frombuffer(open(p + ".raw", "rb").read(), np.uint8).reshape(h, w, 4)
+
+    BIG = ["--set", "size=2", "--set", "cw=64", "--set", "ch=64"]
+    base, _ = keep("rgba", [])
+    cases = (("start", ["--indexed"], False, 3), ("ega", ["--indexed", "--set", "colours=7", "--set", "palid=1"], False, 3),
+             ("export", ["--indexed"] + BIG, False, 3), ("fallback", ["--indexed", "--set", "colours=3", "--set", "size=2", "--set", "cw=128", "--set", "ch=128"], True, 6))
+    for name, extra, noise, want_type in cases:
+        files, log = keep(name, extra, noise)
+        if not all(os.path.exists(f) for f in files): report("indexed: " + name, False, "no file"); continue
+        c = png_chunks(files[0]); ok = c["IHDR"][8] == 8 and c["IHDR"][9] == want_type and sha(files[0]) == sha(files[1])
+        note = "type %d" % c["IHDR"][9]
+        if name == "start": ok &= same(rgba(files[0]), rgba(base[0])); note += ", pixels = the RGBA keep"
+        if name == "ega":
+            EGA = [int(x, 16) for x in "000000 0000AA 00AA00 00AAAA AA0000 AA00AA AA5500 AAAAAA 555555 5555FF 55FF55 55FFFF FF5555 FF55FF FFFF55 FFFFFF".split()]
+            pl = c["PLTE"]; cols = [pl[i] << 16 | pl[i + 1] << 8 | pl[i + 2] for i in range(0, len(pl), 3)][1 if "tRNS" in c else 0:]
+            pos = [EGA.index(x) if x in EGA else -1 for x in cols]; ok &= -1 not in pos and pos == sorted(pos); note += ", EGA order"
+        if name == "fallback": ok &= "written as RGBA" in log
+        u = uwr(files[0])
+        if u is None: note += ", uwr decode skipped (no --pngcheck)"
+        elif u is False: ok = False; note += ", uwr REFUSES it"
+        else: ok &= same(u, rgba(files[0])); note += ", uwr = PIL"
+        report("indexed: " + name, bool(ok), note)
+
+
+LIC = {"a_cc0": "CC0", "b_ccby4": "CC-BY 4.0", "c_mix": "CC0 + CC-BY", "d_ccbysa": "CC-BY-SA 3.0", "e_nc": "CC-BY-NC 4.0",
+       "f_nd": "CC Attribution-NoDerivs", "g_gpl": "GPL / CC-BY-SA", "h_see": "CC (see page)", "i_pd": "Public Domain",
+       "k_noline": None, "l_oga": "OGA", "m_attr": "CC Attribution", "n_cc0dash": "CC0-1.0", "o_byor0": "CC-BY / CC0",
+       "p_pdm": "Public Domain Mark", "q_ogaby": "OGA-BY 3.0", "r_pdcheck": "Public Domain (check)", "s_cc0unver": "CC0 (unverified)", "t_q": "CC-BY?"}
+LIC_OK = {"a_cc0", "b_ccby4", "c_mix", "m_attr", "n_cc0dash", "o_byor0", "i_pd", "p_pdm", "q_ogaby"}
+LIC_PD = {"i_pd", "p_pdm"}
+
+
+def t_licence():
+    T = folder("lic"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
+    for i, (name, lic) in enumerate(list(LIC.items()) + [("j_late", "LATE")]):
+        shutil.copy(os.path.join(A.sprites, "%03d.png" % (i + 1)), os.path.join(inbox, name + ".png"))
+        if lic == "LATE": continue
+        with open(os.path.join(inbox, name + ".LICENSE.txt"), "w", newline="") as f:
+            f.write("Title       : %s\r\nAuthor      : someone\r\n" % name + ("License     : %s\r\n" % lic if lic else "") + "Edits       : none\r\n")
+    args = ["--inbox", "--inbox-dir", sb]
+    run(T, args)
+    imp = open(os.path.join(sb, "inbox-set", "imported.txt"), encoding="utf-8").read().splitlines()
+    taken = {l.split(".png")[0] for l in imp if "\ttaken" in l}; refused = {l.split(".png")[0] for l in imp if "\trefused" in l}
+    pd_ok = all(("licence PD (" in l) == (l.split(".png")[0] in LIC_PD) for l in imp if "\ttaken" in l)
+    nlic = len(os.listdir(os.path.join(sb, "inbox-set", "licences")))
+    report("licence lock: the right ones taken, the rest refused", taken == LIC_OK and refused == set(LIC) - LIC_OK and pd_ok and nlic == len(LIC_OK),
+           "taken %d, refused %d" % (len(taken), len(refused)))
+    with open(os.path.join(inbox, "j_late.LICENSE.txt"), "w", newline="") as f: f.write("License     : CC0\r\n")
+    run(T, args)
+    imp2 = open(os.path.join(sb, "inbox-set", "imported.txt"), encoding="utf-8").read()
+    report("licence lock: a picture whose licence comes late is taken then", "j_late.png\ttaken" in imp2)
+
+
+def t_inbox_sandbox():
+    T = folder("sandbox"); real = os.path.join(T, "out"); os.makedirs(os.path.join(real, "inbox")); os.makedirs(os.path.join(real, "inbox-set"))
+    shutil.copy(os.path.join(A.sprites, "004.png"), os.path.join(real, "inbox", "real one.png"))
+    open(os.path.join(real, "inbox", "real one.LICENSE.txt"), "w").write("License     : CC0\n")
+    open(os.path.join(real, "inbox-set", "imported.txt"), "w").write("older.png\ttaken as 000, licence CC0\n")
+    sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox"))
+    shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(sb, "inbox", "sandbox one.png"))
+    open(os.path.join(sb, "inbox", "sandbox one.LICENSE.txt"), "w").write("License     : CC-BY 4.0\n")
+    before = tree(real); ok = True
+    for extra, want in (([], None), (["--inbox"], "needs --inbox-dir"), (["--inbox", "--inbox-dir", real], "is the real inbox's folder"),
+                        (["--inbox", "--inbox-dir", real + "\\"], "is the real inbox's folder"), (["--inbox", "--inbox-dir", sb], "took 1")):
+        log = run(T, ["4"] + extra); ok &= tree(real) == before and (want is None or want in log)
+    took = "sandbox one.png\ttaken" in open(os.path.join(sb, "inbox-set", "imported.txt")).read()
+    report("self-tests never touch the real out\\inbox", ok and took)
+
+
+def t_switch():
+    def setup(name):
+        T = seeded(name); g = os.path.join(T, "pick-selftest", "selftest-game")
+        for sub in ("data", "dist"):
+            os.makedirs(os.path.join(g, sub), exist_ok=True); shutil.copy(os.path.join(A.sprites, "000.png"), os.path.join(g, sub, "000.png"))
+        sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox"))
+        shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(sb, "inbox", "shield.png"))
+        open(os.path.join(sb, "inbox", "shield.LICENSE.txt"), "w").write("License     : CC0\n")
+        return T, g, sb
+    T, g, sb = setup("sw_a"); g0 = tree(g)
+    run(T, ["--inbox", "--inbox-dir", sb, "--fake-draw", "200", "--draw", A.model, "1", "--keep", "--switch", "--undo"])
+    report("undo across the set switch: an inbox keep never touches the game folder", tree(g) == g0)
+    T, g, sb = setup("sw_b")
+    run(T, ["4", "--inbox-dir", sb, "--keep", "--switch", "--undo"])
+    kt = os.path.join(sb, "inbox-set", "pick", "keep.txt")
+    report("undo across the set switch: a game keep stays", os.path.exists(os.path.join(g, "data", "004.png")) and not (os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read()))
+    T, g, sb = setup("sw_c")
+    run(T, ["4", "--inbox-dir", sb, "--key", "81", "--switch"])
+    gq = os.path.join(T, "pick-selftest", "queue.txt"); iq = os.path.join(sb, "inbox-set", "pick", "queue.txt")
+    report("the queue stays in its set", os.path.exists(gq) and "4" in open(gq).read().split() and not (os.path.exists(iq) and "4" in open(iq).read().split()))
+    T, g, sb = setup("sw_d"); g0 = tree(g)
+    run(T, ["--inbox", "--inbox-dir", sb, "--fake-draw", "200", "--draw", A.model, "1", "--keep", "--switch", "--switch", "--undo"])
+    kt = os.path.join(sb, "inbox-set", "pick", "keep.txt")
+    report("undo after switching back works in its own set", os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read() and tree(g) == g0)
+
+
+CHECKS = {"shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch}
+
+
+def main():
+    global A
+    ap = argparse.ArgumentParser()
+    for k in ("exe", "work", "sprites", "models", "model-files", "model"): ap.add_argument("--" + k, required=True)
+    for k in ("base-exe", "pick", "pngcheck", "only"): ap.add_argument("--" + k)
+    A = ap.parse_args()
+    for k in ("exe", "work", "sprites", "models", "model_files", "base_exe", "pick", "pngcheck"):
+        if getattr(A, k): setattr(A, k, os.path.abspath(getattr(A, k)))
+    os.makedirs(A.work, exist_ok=True)
+    t0 = time.time()
+    for name, fn in CHECKS.items():
+        if A.only and name not in A.only.split(","): continue
+        try: fn()
+        except Exception as e: report(name, False, "the check itself failed: %r" % e)
+    fails = [n for n, ok in RESULTS if ok is False]
+    print("%d passed, %d failed, %d skipped (%.0f s)" % (sum(1 for _, ok in RESULTS if ok is True), len(fails), sum(1 for _, ok in RESULTS if ok is None), time.time() - t0))
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == "__main__":
+    main()
