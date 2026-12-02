@@ -61,6 +61,12 @@ def run(T, args, wait=True):
     return open(p, encoding="utf-8", errors="replace").read().split("voxup started")[-1] if os.path.exists(p) else ""
 
 
+def aged(d, secs=120):
+    """every file in d made secs old: sent a while ago, so voxup does not wait for its copy to finish"""
+    t = time.time() - secs
+    for f in os.listdir(d): os.utime(os.path.join(d, f), (t, t))
+
+
 def seeded(name, exe=None):
     """a test folder whose item 004 has a round of 4 stored (fake) drawings"""
     T = folder(name, exe)
@@ -199,7 +205,7 @@ def t_licence():
         with open(os.path.join(inbox, name + ".LICENSE.txt"), "w", newline="") as f:
             f.write("Title       : %s\r\nAuthor      : someone\r\n" % name + ("License     : %s\r\n" % lic if lic else "") + "Edits       : none\r\n")
     args = ["--inbox", "--inbox-dir", sb]
-    run(T, args)
+    aged(inbox); run(T, args)
     imp = open(os.path.join(sb, "inbox-set", "imported.txt"), encoding="utf-8").read().splitlines()
     taken = {l.split(".png")[0] for l in imp if "\ttaken" in l}; refused = {l.split(".png")[0] for l in imp if "\trefused" in l}
     pd_ok = all(("licence PD (" in l) == (l.split(".png")[0] in LIC_PD) for l in imp if "\ttaken" in l)
@@ -207,7 +213,7 @@ def t_licence():
     report("licence lock: the right ones taken, the rest refused", taken == LIC_OK and refused == set(LIC) - LIC_OK and pd_ok and nlic == len(LIC_OK),
            "taken %d, refused %d" % (len(taken), len(refused)))
     with open(os.path.join(inbox, "j_late.LICENSE.txt"), "w", newline="") as f: f.write("License     : CC0\r\n")
-    run(T, args)
+    aged(inbox); run(T, args)
     imp2 = open(os.path.join(sb, "inbox-set", "imported.txt"), encoding="utf-8").read()
     report("licence lock: a picture whose licence comes late is taken then", "j_late.png\ttaken" in imp2)
 
@@ -220,6 +226,7 @@ def t_inbox_sandbox():
     sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox"))
     shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(sb, "inbox", "sandbox one.png"))
     open(os.path.join(sb, "inbox", "sandbox one.LICENSE.txt"), "w").write("License     : CC-BY 4.0\n")
+    aged(os.path.join(real, "inbox")); aged(os.path.join(sb, "inbox"))
     before = tree(real); ok = True
     for extra, want in (([], None), (["--inbox"], "needs --inbox-dir"), (["--inbox", "--inbox-dir", real], "is the real inbox's folder"),
                         (["--inbox", "--inbox-dir", real + "\\"], "is the real inbox's folder"), (["--inbox", "--inbox-dir", sb], "took 1")):
@@ -236,6 +243,7 @@ def t_switch():
         sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox"))
         shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(sb, "inbox", "shield.png"))
         open(os.path.join(sb, "inbox", "shield.LICENSE.txt"), "w").write("License     : CC0\n")
+        aged(os.path.join(sb, "inbox"))
         return T, g, sb
     T, g, sb = setup("sw_a"); g0 = tree(g)
     run(T, ["--inbox", "--inbox-dir", sb, "--fake-draw", "200", "--draw", A.model, "1", "--keep", "--switch", "--undo"])
@@ -254,7 +262,47 @@ def t_switch():
     report("undo after switching back works in its own set", os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read() and tree(g) == g0)
 
 
-CHECKS = {"shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def t_half_copied():
+    """a picture or licence still being copied waits (it is taken once complete); an old broken one is refused"""
+    T = folder("half"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
+    full = open(os.path.join(A.sprites, "004.png"), "rb").read()
+    open(os.path.join(inbox, "half pic.png"), "wb").write(full[:60])                 # fresh, cut short
+    open(os.path.join(inbox, "half pic.LICENSE.txt"), "w").write("License     : CC0\n")
+    shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(inbox, "half lic.png"))
+    open(os.path.join(inbox, "half lic.LICENSE.txt"), "w").write("Title       : x\n")  # fresh, no License line yet
+    open(os.path.join(inbox, "old bad.png"), "wb").write(full[:60])                  # old and broken: refused
+    open(os.path.join(inbox, "old bad.LICENSE.txt"), "w").write("License     : CC0\n")
+    old = time.time() - 300; os.utime(os.path.join(inbox, "old bad.png"), (old, old)); os.utime(os.path.join(inbox, "old bad.LICENSE.txt"), (old, old))
+    args = ["--inbox", "--inbox-dir", sb]
+    run(T, args)
+    imp = os.path.join(sb, "inbox-set", "imported.txt")
+    t1 = open(imp, encoding="utf-8").read() if os.path.exists(imp) else ""
+    first = "half pic.png" not in t1 and "half lic.png" not in t1 and "old bad.png\trefused" in t1
+    open(os.path.join(inbox, "half pic.png"), "wb").write(full)                       # the copies finish
+    open(os.path.join(inbox, "half lic.LICENSE.txt"), "w").write("Title       : x\nLicense     : CC0\n")
+    time.sleep(6)                                                                       # older than the 5 s settling time
+    run(T, args)
+    t2 = open(imp, encoding="utf-8").read()
+    report("inbox: half-copied files wait, then are taken; old broken ones refused",
+           first and "half pic.png\ttaken" in t2 and "half lic.png\ttaken" in t2, "first run: %s" % ("waited" if first else "REFUSED or took too early"))
+
+
+def t_poll():
+    """the 2 s inbox poll: 500 sent pictures already in imported.txt; with the cache it must take under 1 ms"""
+    T = folder("poll"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox); os.makedirs(os.path.join(sb, "inbox-set"))
+    with open(os.path.join(sb, "inbox-set", "imported.txt"), "w", encoding="utf-8") as f:
+        for i in range(500):
+            shutil.copy(os.path.join(A.sprites, "004.png"), os.path.join(inbox, "pic %03d.png" % i))
+            f.write("pic %03d.png\ttaken as %03d, licence CC0\n" % (i, i))
+    aged(inbox)
+    log = run(T, ["4", "--inbox-dir", sb, "--poll-time"])
+    line = [l for l in log.splitlines() if "--poll-time" in l]
+    if not line: return report("inbox poll under 1 ms with 500 entries", False, "no timing in the log")
+    w = line[-1].split("--poll-time: ")[1]; cached = float(w.split(" ms")[0].split()[-1])
+    report("inbox poll under 1 ms with 500 entries", cached < 1.0 and "(0 waiting)" in w, w)
+
+
+CHECKS = {"poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch}
 
 

@@ -2672,28 +2672,68 @@ static void inbox_paths(void) {
     snprintf(INBOX_DESC, MAX_PATH, "%s\\desc.txt", INBOX_SET); snprintf(INBOX_KEPT, MAX_PATH, "%s\\kept", INBOX_SET);
     snprintf(INBOX_WORK, MAX_PATH, "%s\\pick", INBOX_SET);
 }
-static int inbox_seen(const char *name) {       /* taken or refused before (imported.txt): never again */
-    char p[MAX_PATH], *t, *l; int r = 0; snprintf(p, sizeof p, "%s\\imported.txt", INBOX_SET);
-    if (!(t = read_all(p, NULL))) return 0;
-    for (l = strtok(t, "\r\n"); l && !r; l = strtok(NULL, "\r\n")) { char *tab = strchr(l, '\t'); if (tab) *tab = 0; r = !_stricmp(l, name); }
-    free(t); return r;
+/* imported.txt, kept in memory (review 12-02: it was read again for every file every 2 s on the window's thread): read
+   again only when its path, size or time changed. The names alone, each "\nNAME\n", for one search. */
+static struct { char path[MAX_PATH]; ULONGLONG size, time; char *names; } IMP;
+static int IMP_NOCACHE;     /* self-test --poll-time only: read it again every time, as before the cache, to compare */
+static void imp_refresh(void) {           /* imported.txt read again when it changed (or always, IMP_NOCACHE) */
+    char p[MAX_PATH]; WIN32_FILE_ATTRIBUTE_DATA fa; ULONGLONG sz = 0, tm = 0; size_t i;
+    snprintf(p, sizeof p, "%s\\imported.txt", INBOX_SET);
+    if (IMP_NOCACHE) { free(IMP.names); IMP.names = NULL; }
+    if (GetFileAttributesExA(p, GetFileExInfoStandard, &fa)) {
+        sz = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow; tm = ((ULONGLONG)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime; }
+    if (!IMP.names || strcmp(IMP.path, p) || IMP.size != sz || IMP.time != tm) {
+        char *t = sz ? read_all(p, NULL) : NULL, *l; Buf b = { 0 };
+        buf_str(&b, "\n");
+        if (t) for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) { char *tab = strchr(l, '\t'); if (tab) *tab = 0; buf_str(&b, l); buf_str(&b, "\n"); }
+        buf_add(&b, "", 1); free(t);
+        for (i = 0; i < b.n; i++) b.p[i] = (unsigned char)tolower(b.p[i]);
+        free(IMP.names); IMP.names = (char *)b.p; snprintf(IMP.path, sizeof IMP.path, "%s", p); IMP.size = sz; IMP.time = tm;
+    }
 }
-static int inbox_waiting(void) {      /* sent pictures not taken yet */
-    char pat[MAX_PATH]; WIN32_FIND_DATAA fd; HANDLE h; int n = 0;
+static int imp_has(const char *name) {   /* in imported.txt as last read (imp_refresh) */
+    char key[MAX_PATH + 4]; size_t i;
+    snprintf(key, sizeof key, "\n%s\n", name); for (i = 0; key[i]; i++) key[i] = (char)tolower((unsigned char)key[i]);
+    return IMP.names && strstr(IMP.names, key) != NULL;
+}
+static int inbox_seen(const char *name) { imp_refresh(); return imp_has(name); }   /* taken or refused before: never again */
+/* how long ago a file was last written, in seconds (-1: not there). A sent file younger than INBOX_SETTLE may still
+   be being copied (pixelhunter copies the licence, then the picture, not atomically): it waits. A broken one is
+   refused for good only when older than INBOX_GIVEUP; until then it waits too (review 12-02). */
+enum { INBOX_SETTLE = 5, INBOX_GIVEUP = 60 };
+static double file_age(const char *p) {
+    WIN32_FILE_ATTRIBUTE_DATA fa; FILETIME now; ULONGLONG a, b;
+    if (!GetFileAttributesExA(p, GetFileExInfoStandard, &fa)) return -1;
+    GetSystemTimeAsFileTime(&now);
+    a = ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime; b = ((ULONGLONG)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime;
+    return a > b ? (double)(a - b) / 1e7 : 0;
+}
+/* sent pictures not taken yet: the window asks every 2 s. The count depends only on the inbox folder's names and on
+   imported.txt: when neither changed since the last time (the folder's time, imported.txt's size and time), the last
+   count stands and nothing else is read (review 12-02) */
+static int inbox_waiting(void) {
+    static char lastdir[MAX_PATH]; static ULONGLONG lastdt, lastsz, lasttm; static int lastn = -1;
+    char pat[MAX_PATH]; WIN32_FIND_DATAA fd; WIN32_FILE_ATTRIBUTE_DATA da; HANDLE h; int n = 0; ULONGLONG dt = 0;
+    if (GetFileAttributesExA(INBOX_IN, GetFileExInfoStandard, &da)) dt = ((ULONGLONG)da.ftLastWriteTime.dwHighDateTime << 32) | da.ftLastWriteTime.dwLowDateTime;
+    imp_refresh();
+    if (!IMP_NOCACHE && lastn >= 0 && dt == lastdt && IMP.size == lastsz && IMP.time == lasttm && !strcmp(lastdir, INBOX_IN)) return lastn;
     snprintf(pat, sizeof pat, "%s\\*.*", INBOX_IN);
-    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return 0;
-    do { size_t L = strlen(fd.cFileName);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        if (L > 12 && !_stricmp(fd.cFileName + L - 12, ".LICENSE.txt")) continue;
-        n += !inbox_seen(fd.cFileName); } while (FindNextFileA(h, &fd));
-    FindClose(h); return n;
+    if ((h = FindFirstFileA(pat, &fd)) != INVALID_HANDLE_VALUE) {
+        do { size_t L = strlen(fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            if (L > 12 && !_stricmp(fd.cFileName + L - 12, ".LICENSE.txt")) continue;
+            n += IMP_NOCACHE ? !inbox_seen(fd.cFileName) : !imp_has(fd.cFileName); } while (FindNextFileA(h, &fd));
+        FindClose(h); }
+    snprintf(lastdir, sizeof lastdir, "%s", INBOX_IN); lastdt = dt; lastsz = IMP.size; lasttm = IMP.time; lastn = n;
+    return n;
 }
 /* the inbox's own licence lock (MCP 2026-12-01; pixelhunter's check is the first lock, this is the second). TITLE.png is
    taken only when TITLE.LICENSE.txt beside it has a "License : ..." line (pixelhunter's sidecar) that names CC0 or CC-BY
    ("CC BY", "CC Attribution"), OGA-BY (the credit travels with the picture into licences\) or Public Domain / Public
    Domain Mark (recorded as PD; MCP 12-01), and nothing that limits use: refused are NC / NonCommercial, ND / NoDerivs,
    SA / ShareAlike, GPL, "see page", and any licence not named above (unknown, "OGA" alone). Returns 1 allowed, 0 refused (why says what), -1 no licence file yet (the picture waits:
-   it is not marked as seen, so it is taken once its licence arrives). */
+   it is not marked as seen, so it is taken once its licence arrives), -2 unreadable or no License line (it may still be
+   being copied: the caller lets it wait while it is young). */
 static int ci_has(const char *a, const char *b) {     /* b in a, any case */
     size_t i, j, la = strlen(a), lb = strlen(b);
     for (i = 0; i + lb <= la; i++) { j = 0; while (j < lb && tolower((unsigned char)a[i + j]) == tolower((unsigned char)b[j])) j++; if (j == lb) return 1; }
@@ -2702,13 +2742,13 @@ static int ci_has(const char *a, const char *b) {     /* b in a, any case */
 static int inbox_licence(const char *licpath, char *why, size_t n) {
     char *t, *l, val[200] = "", tok[200]; int has0 = 0, hasby = 0, hascc = 0, hasoga = 0, haspub = 0, hasdom = 0, bad = 0, vague = 0, i = 0;
     if (!exists(licpath)) { snprintf(why, n, "no licence file beside it yet"); return -1; }
-    if (!(t = read_all(licpath, NULL))) { snprintf(why, n, "its licence file could not be read"); return 0; }
+    if (!(t = read_all(licpath, NULL))) { snprintf(why, n, "its licence file could not be read"); return -2; }
     for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) {
         while (*l == ' ' || *l == '\t') l++;
         if (!_strnicmp(l, "License", 7) || !_strnicmp(l, "Licence", 7)) { char *c = strchr(l, ':'); if (c) { c++; while (*c == ' ') c++; snprintf(val, sizeof val, "%s", c); break; } }
     }
     free(t);
-    if (!val[0]) { snprintf(why, n, "its licence file names no licence (no \"License :\" line)"); return 0; }
+    if (!val[0]) { snprintf(why, n, "its licence file names no licence (no \"License :\" line)"); return -2; }
     for (const char *p = val;; p++) {          /* tokens: letters and digits */
         if (isalnum((unsigned char)*p)) { if (i < (int)sizeof tok - 1) tok[i++] = *p; continue; }
         tok[i] = 0;
@@ -2745,10 +2785,15 @@ static int inbox_take(void) {
         if (L > 12 && !_stricmp(fd.cFileName + L - 12, ".LICENSE.txt")) continue;
         if (inbox_seen(fd.cFileName)) continue;
         snprintf(src, sizeof src, "%s\\%s", INBOX_IN, fd.cFileName);
+        {   char lp2[MAX_PATH]; double ap = file_age(src), al = -1;      /* still being copied: it waits (not marked as seen) */
+            if (L >= 4) { snprintf(lp2, sizeof lp2, "%s\\%.*s.LICENSE.txt", INBOX_IN, (int)(L - 4), fd.cFileName); al = file_age(lp2); }
+            if ((ap >= 0 && ap < INBOX_SETTLE) || (al >= 0 && al < INBOX_SETTLE)) {
+                vlog(VLOG_INFO, "inbox", "%s: waits: written moments ago (it may still be being copied)", src); continue; } }
         if (L < 4 || _stricmp(fd.cFileName + L - 4, ".png")) {
             vlog(VLOG_WARN, "inbox", "%s: not taken: voxup takes .png pictures only", src);
             snprintf(line, sizeof line, "%s\trefused: not a .png", fd.cFileName); append_line(seenp, line); continue; }
         if (!(d = load_rgba(src, &w, &hh))) {
+            if (file_age(src) < INBOX_GIVEUP) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: it cannot be read (it may still be being copied)", src); continue; }
             vlog(VLOG_WARN, "inbox", "%s: not taken: not a picture voxup can read", src);
             snprintf(line, sizeof line, "%s\trefused: unreadable", fd.cFileName); append_line(seenp, line); continue; }
         stbi_image_free(d);
@@ -2758,8 +2803,9 @@ static int inbox_take(void) {
         {   char lp[MAX_PATH], why[300]; int lk;      /* the licence lock: before anything is copied */
             snprintf(lp, sizeof lp, "%s\\%.*s.LICENSE.txt", INBOX_IN, (int)(L - 4), fd.cFileName);
             lk = inbox_licence(lp, why, sizeof why);
-            if (lk < 0) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: %s (it is taken when the licence arrives)", src, why); continue; }
-            if (!lk) { vlog(VLOG_WARN, "inbox", "%s: not taken: %s", src, why);
+            if (lk == -1) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: %s (it is taken when the licence arrives)", src, why); continue; }
+            if (lk == -2 && file_age(lp) < INBOX_GIVEUP) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: %s (it may still be being copied)", src, why); continue; }
+            if (lk <= 0) { vlog(VLOG_WARN, "inbox", "%s: not taken: %s", src, why);
                        snprintf(line, sizeof line, "%s\trefused: licence: %s", fd.cFileName, why); append_line(seenp, line); continue; }
             vlog(VLOG_INFO, "inbox", "%s: licence %s", fd.cFileName, why); snprintf(licwhy, sizeof licwhy, "%s", why);
         }
@@ -3545,7 +3591,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -3555,6 +3601,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--fake-draw") && i + 1 < argc) TEST_FAKEDRAW = atoi(argv[++i]);     /* drawing = a wait + the input picture (no GPU) */
+            else if (!strcmp(argv[i], "--poll-time")) test_poll = 1;                                     /* the inbox poll timed (with --inbox-dir) */
             else if (!strcmp(argv[i], "--switch")) test_switch++;                                         /* after the keeps, before the undos: the other set shown */
             else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                   /* "Keep writes an indexed PNG" on */
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
@@ -3689,6 +3736,15 @@ static int gui(int argc, char **argv) {
         if (test_inbox && !test_inbox_dir) { vlog(VLOG_ERR, "selftest", "--inbox needs --inbox-dir DIR (a sandbox with DIR\\inbox): not run"); test_inbox = 0; }
     }
     inbox_paths();
+    if (shot && test_poll) {      /* self-test --poll-time: the 2 s inbox poll timed, with imported.txt cached and read every time */
+        LARGE_INTEGER f, a, b; int r, n0 = 0; double ms[2];
+        QueryPerformanceFrequency(&f);
+        for (IMP_NOCACHE = 1; IMP_NOCACHE >= 0; IMP_NOCACHE--) {
+            inbox_waiting(); QueryPerformanceCounter(&a);
+            for (r = 0; r < 20; r++) n0 = inbox_waiting();
+            QueryPerformanceCounter(&b); ms[IMP_NOCACHE] = (double)(b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart / 20; }
+        IMP_NOCACHE = 0;
+        vlog(VLOG_INFO, "selftest", "--poll-time: one inbox poll %.3f ms with the cache, %.3f ms reading imported.txt every time (%d waiting)", ms[0], ms[1], n0); }
     if (shot && test_inbox) {     /* self-test --inbox: take what was sent to the sandbox, then show its inbox set */
         int got; vlog(VLOG_INFO, "selftest", "--inbox: the sandbox %s", INBOX_IN);
         got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1); }

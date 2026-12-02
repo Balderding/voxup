@@ -20,6 +20,8 @@ It exits 0 when every check passed; each check prints PASS, FAIL or SKIP.
 
 | Check | What it proves |
 |---|---|
+| poll | the inbox's 2 s poll stays under 1 ms with 500 entries (imported.txt cached) |
+| half | a half-copied picture or licence waits and is taken once complete; an old broken one is refused |
 | shrinkcheck | the standard pipeline is unchanged |
 | cull | N during a draw, then Keep keeps the chosen seed; culled pictures stay out on reload |
 | undo | Ctrl+Z order: keep, then each cull |

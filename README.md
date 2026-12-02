@@ -207,6 +207,8 @@ one row (**N more models to get...**). The window comes back where and as big as
   - Refused: NC, ND, SA (ShareAlike), GPL, "see page", a licence marked not sure ("(check)", "unverified" or "?"), and
     any other or unknown licence (e.g. "OGA" alone).
   - A picture whose licence file has not arrived yet waits, and is taken once it is there.
+  - A picture or licence written in the last 5 s waits (it may still be being copied).
+  - One that cannot be read, or a licence with no `License :` line, waits for up to a minute before it is refused.
 
   Keeps go to `out\inbox-set\kept`, each with its licence beside it; the
   game's folders are never touched while the inbox is shown. **The game's** goes back.
@@ -280,7 +282,7 @@ In pipeline order (`src/shrink.c`, sources in its header):
   settings into `OUTDIR\NNN-*.png`, to measure settings against each other.
 - `voxup --shrinkcheck DIR`: the pipeline with its standard settings against `--to32` on every drawing in
   `DIR\NNN\*-sSEED.png` (they must be equal).
-- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--inbox --inbox-dir DIR] [--switch ...] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
+- `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--inbox --inbox-dir DIR] [--switch ...] [--poll-time] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
   the window off screen, never shown; it can get a model, draw, set shrink settings, press Keep (into
   `work-selftest\selftest-game`) and undo it, use the Find box, throw picture N out, and press keys (Windows key
   codes, e.g. 34 PgDn, 82 R), click the mouse (N: 1 click, 2 double-click, 3 right-click; never into the real game folders), then writes the window's picture.
@@ -293,7 +295,7 @@ In pipeline order (`src/shrink.c`, sources in its header):
   "Keep writes an indexed PNG" on for `--keep`.
   `--inbox --inbox-dir DIR` takes the pictures in the sandbox `DIR\inbox` into `DIR\inbox-set` and shows that set.
   `--inbox` without `--inbox-dir`, or with the exe's own `out` folder, is refused. A self-test never reads, marks or
-  takes the real `out\inbox`; without `--inbox-dir` its inbox is `work-selftest\selftest-inbox`. `--switch` (may repeat) shows
+  takes the real `out\inbox`; without `--inbox-dir` its inbox is `work-selftest\selftest-inbox`. `--poll-time` logs how long the inbox's 2 s poll takes. `--switch` (may repeat) shows
   the other set (the game's / the inbox) after the keeps and before the undos.
 - `voxup IN.raw OUT.raw [switches]`: the older voxel upscaler (`src/voxup.c`).
 
