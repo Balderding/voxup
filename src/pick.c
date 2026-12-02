@@ -2680,9 +2680,9 @@ static int inbox_waiting(void) {      /* sent pictures not taken yet */
 }
 /* the inbox's own licence lock (MCP 2026-12-01; pixelhunter's check is the first lock, this is the second). TITLE.png is
    taken only when TITLE.LICENSE.txt beside it has a "License : ..." line (pixelhunter's sidecar) that names CC0 or CC-BY
-   ("CC BY", "CC Attribution"; the credit travels with the picture into licences\) and nothing that limits use: refused
-   are NC / NonCommercial, ND / NoDerivs, SA / ShareAlike, GPL, "see page", and any licence not named above (unknown,
-   Public Domain alone, OGA). Returns 1 allowed, 0 refused (why says what), -1 no licence file yet (the picture waits:
+   ("CC BY", "CC Attribution"), OGA-BY (the credit travels with the picture into licences\) or Public Domain / Public
+   Domain Mark (recorded as PD; MCP 12-01), and nothing that limits use: refused are NC / NonCommercial, ND / NoDerivs,
+   SA / ShareAlike, GPL, "see page", and any licence not named above (unknown, "OGA" alone). Returns 1 allowed, 0 refused (why says what), -1 no licence file yet (the picture waits:
    it is not marked as seen, so it is taken once its licence arrives). */
 static int ci_has(const char *a, const char *b) {     /* b in a, any case */
     size_t i, j, la = strlen(a), lb = strlen(b);
@@ -2690,7 +2690,7 @@ static int ci_has(const char *a, const char *b) {     /* b in a, any case */
     return 0;
 }
 static int inbox_licence(const char *licpath, char *why, size_t n) {
-    char *t, *l, val[200] = "", tok[200]; int has0 = 0, hasby = 0, hascc = 0, bad = 0, vague = 0, i = 0;
+    char *t, *l, val[200] = "", tok[200]; int has0 = 0, hasby = 0, hascc = 0, hasoga = 0, haspub = 0, hasdom = 0, bad = 0, vague = 0, i = 0;
     if (!exists(licpath)) { snprintf(why, n, "no licence file beside it yet"); return -1; }
     if (!(t = read_all(licpath, NULL))) { snprintf(why, n, "its licence file could not be read"); return 0; }
     for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) {
@@ -2708,14 +2708,18 @@ static int inbox_licence(const char *licpath, char *why, size_t n) {
             if (!_stricmp(tok, "see") || !_stricmp(tok, "unknown")) vague = 1;
             if (!_stricmp(tok, "CC0")) has0 = 1;
             if (!_stricmp(tok, "CC")) hascc = 1;
+            if (!_stricmp(tok, "OGA")) hasoga = 1;
+            if (!_stricmp(tok, "Public")) haspub = 1;
+            if (!_stricmp(tok, "Domain")) hasdom = 1;
             if (!_stricmp(tok, "BY") || !_stricmp(tok, "Attribution")) hasby = 1;
         }
         i = 0; if (!*p) break;
     }
     if (bad) { snprintf(why, n, "its licence \"%s\" limits use (NC, ND, SA or GPL)", val); return 0; }
     if (vague) { snprintf(why, n, "its licence \"%s\" is not stated (see page / unknown)", val); return 0; }
-    if (!has0 && !(hascc && hasby)) { snprintf(why, n, "its licence \"%s\" is not CC0 or CC-BY", val); return 0; }
-    snprintf(why, n, "%s", val); return 1;
+    if (has0 || (hascc && hasby) || (hasoga && hasby)) { snprintf(why, n, "%s", val); return 1; }
+    if (haspub && hasdom) { snprintf(why, n, "PD (%s)", val); return 1; }      /* MCP 12-01: free to use; recorded as PD, not CC0 */
+    snprintf(why, n, "its licence \"%s\" is not CC0, CC-BY, OGA-BY or Public Domain", val); return 0;
 }
 static int inbox_take(void) {
     char pat[MAX_PATH], src[MAX_PATH], dst[MAX_PATH], seenp[MAX_PATH], line[MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h; int taken = 0;
@@ -2724,7 +2728,7 @@ static int inbox_take(void) {
     snprintf(pat, sizeof pat, "%s\\*.*", INBOX_IN);
     if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return 0;
     do {
-        size_t L = strlen(fd.cFileName); int w, hh, k; unsigned char *d; char title[200], *dot;
+        size_t L = strlen(fd.cFileName); int w, hh, k; unsigned char *d; char title[200], *dot, licwhy[300] = "";
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
         if (L > 12 && !_stricmp(fd.cFileName + L - 12, ".LICENSE.txt")) continue;
         if (inbox_seen(fd.cFileName)) continue;
@@ -2745,7 +2749,7 @@ static int inbox_take(void) {
             if (lk < 0) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: %s (it is taken when the licence arrives)", src, why); continue; }
             if (!lk) { vlog(VLOG_WARN, "inbox", "%s: not taken: %s", src, why);
                        snprintf(line, sizeof line, "%s\trefused: licence: %s", fd.cFileName, why); append_line(seenp, line); continue; }
-            vlog(VLOG_INFO, "inbox", "%s: licence %s", fd.cFileName, why);
+            vlog(VLOG_INFO, "inbox", "%s: licence %s", fd.cFileName, why); snprintf(licwhy, sizeof licwhy, "%s", why);
         }
         for (k = 0; k < 512; k++) { snprintf(dst, sizeof dst, "%s\\%03d.png", INBOX_SPR, k); if (!exists(dst)) break; }
         if (k == 512) { vlog(VLOG_WARN, "inbox", "%s: not taken: the inbox set is full (512 pictures)", src); break; }
@@ -2757,7 +2761,7 @@ static int inbox_take(void) {
         snprintf(src, sizeof src, "%s\\%.*s.LICENSE.txt", INBOX_IN, (int)(L - 4), fd.cFileName);
         snprintf(dst, sizeof dst, "%s\\licences\\%03d.LICENSE.txt", INBOX_SET, k);
         if (exists(src) && !CopyFileA(src, dst, FALSE)) vlog(VLOG_WARN, "inbox", "could not copy the licence %s: %s", src, vlog_errno());
-        snprintf(line, sizeof line, "%s\ttaken as %03d", fd.cFileName, k); append_line(seenp, line);
+        snprintf(line, sizeof line, "%s\ttaken as %03d, licence %s", fd.cFileName, k, licwhy); append_line(seenp, line);
         vlog(VLOG_INFO, "inbox", "took %s as %03d \"%s\"", fd.cFileName, k, title); taken++;
     } while (FindNextFileA(h, &fd));
     FindClose(h);
