@@ -1097,8 +1097,24 @@ int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, 
                     for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
                     if (bi >= 0) { memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3); band[k] = 255; more = 1; }
                 }
-                for (i = 0; i < W * H; i++) if (band[i] == 255) band[i] = 0;               /* filled this pass: body now */
+                for (i = 0; i < W * H; i++) if (band[i] == 255) { band[i] = 0; on[i] = 2; }  /* filled this pass: body now */
             }
+            /* a refilled pixel that shares its colour with none of its 4 neighbours (the refill copies from the 8, often
+               a diagonal) takes the commonest colour of its coloured 4 neighbours: no lone pixels along the old rim */
+            memcpy(cp, out, (size_t)W * H * 4);
+            for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+                int k = y * W + x, d, same = 0, cand[4], nc = 0, q, bestn = 0, bi = -1;
+                if (on[k] != 2) continue;
+                for (d = 0; d < 4; d++) { int kk = (y + D[d][0]) * W + x + D[d][1]; const unsigned char *t = cp + (size_t)kk * 4;
+                    if (!on[kk]) continue;
+                    if (!memcmp(t, cp + (size_t)k * 4, 3)) same++;
+                    else if (t[0] | t[1] | t[2]) cand[nc++] = kk; }                              /* not the black ring */
+                if (same) continue;
+                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                if (bi >= 0) memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3);
+            }
+            for (i = 0; i < W * H; i++) on[i] = on[i] != 0;
             free(band); free(cp);
         }
         /* 8f. accents (2026-12-01, plan A2: on 448 + 510 drawings every base kept the original's rare colours 9 to 18
