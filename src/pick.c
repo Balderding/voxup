@@ -615,8 +615,9 @@ static struct {
     int keep_indexed;                           /* A2: Keep writes an indexed PNG (pick.ini keep_indexed=1; off by default) */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
-    struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; } undo[64]; int nundo;
-    struct { int item, round, k, model; unsigned seed, seq; } cull[64]; int ncull; unsigned useq;   /* N's throw-outs: their own undo stack, so
+    struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; int set; } undo[64]; int nundo;
+    struct { int item, round, k, model; unsigned seed, seq; int set; } cull[64]; int ncull; unsigned useq;
+    /* set: INBOX_ON when the entry was made; Ctrl+Z refuses an entry of the other set (the folders differ: review 12-02) */   /* N's throw-outs: their own undo stack, so
                                                     they never push a keep off the other one; seq orders the two for Ctrl+Z */   /* own: the item's own settings were changed */   /* B5: 1 a keep, 2 the settings before a change */
     char keptinfo[200];
     volatile LONG busy, stop; int drawing_round;
@@ -1746,7 +1747,7 @@ static void opt_check(void) {
             InterlockedIncrement(&S.optgen); kick_reshape(); if (S.own_opt) item_opt_save(S.item);
             if (!UNDOING && last_item == S.item && (GetTickCount() - last_t > 700 || !S.nundo || S.undo[S.nundo - 1].kind != 2)) {
                 int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-                u = S.nundo++; S.undo[u].kind = 2; S.undo[u].item = S.item; S.undo[u].opt = last; S.undo[u].own = S.own_opt; S.undo[u].seq = ++S.useq;     /* the settings from before */
+                u = S.nundo++; S.undo[u].kind = 2; S.undo[u].item = S.item; S.undo[u].opt = last; S.undo[u].own = S.own_opt; S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON;     /* the settings from before */
             }
             last_t = GetTickCount();
         }
@@ -1875,7 +1876,7 @@ static void keep(void) {
     S.kept[S.item] = 1; read_kept(S.item);
     S.undo_item = S.item; snprintf(S.undo_stamp, sizeof S.undo_stamp, "%s", stamp);
     {   int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-        u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; }
+        u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON; }
     S.nkeeps++;
     if (ok) status("Kept %s seed %u as %03d's new picture (%s%s)%s.", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "", ixnote);
     else status("Keep failed for part of it: %s", vlog_last());
@@ -1910,9 +1911,14 @@ static void undo_keep(void) {
 /* Ctrl+Z: the last thing done this session, a keep or a setting change (B5) */
 static void uncull(void);
 static int cull_newer(void) { return S.ncull && (!S.nundo || S.cull[S.ncull - 1].seq > S.undo[S.nundo - 1].seq); }
+static int undo_set(void) { return cull_newer() ? S.cull[S.ncull - 1].set : S.undo[S.nundo - 1].set; }   /* the set the next undo belongs to */
+static const char *SET_NAME(int on) { return on ? "the inbox set" : "the game's set"; }
 static void undo_any(void) {
     int u;
     if ((!S.nundo && !S.ncull) || S.busy) return;
+    if (undo_set() != INBOX_ON) {      /* review 12-02: its folders are the other set's; it stays on the stack */
+        status("The last thing to undo was done in %s: show it (Pictures) to undo it.", SET_NAME(undo_set()));
+        vlog(VLOG_INFO, "undo", "refused: the entry is from %s, %s is shown", SET_NAME(undo_set()), SET_NAME(INBOX_ON)); return; }
     if (cull_newer()) { uncull(); return; }
     u = --S.nundo;
     if (S.undo[u].kind == 1) {
@@ -1926,7 +1932,8 @@ static void undo_any(void) {
 }
 static const char *undo_what(char *b, size_t n) {
     if (!S.nundo && !S.ncull) { b[0] = 0; return b; }
-    if (cull_newer()) snprintf(b, n, "Bring back the thrown-out picture (Ctrl+Z)");
+    if (undo_set() != INBOX_ON) snprintf(b, n, "Undo: show %s first", SET_NAME(undo_set()));
+    else if (cull_newer()) snprintf(b, n, "Bring back the thrown-out picture (Ctrl+Z)");
     else if (S.undo[S.nundo - 1].kind == 1) snprintf(b, n, "Undo the keep of %03d (Ctrl+Z)", S.undo[S.nundo - 1].item);
     else if (!(S.undo[S.nundo - 1].item == S.item || (!S.undo[S.nundo - 1].own && !S.own_opt)))     /* undo_any's own test (review 4, P3-7) */
         snprintf(b, n, "Undo the setting change on %03d (go to it)", S.undo[S.nundo - 1].item);
@@ -2063,7 +2070,7 @@ static void cull_one(int k) {
     itemdir(S.item, p, sizeof p); strcat(p, "\\rejected.txt"); snprintf(l, sizeof l, "%s %u", S.m[s->model].id, s->seed); append_line(p, l);
     s->hid = 1;
     if (S.ncull == 64) { memmove(&S.cull[0], &S.cull[1], sizeof S.cull[0] * 63); S.ncull--; }   /* only culls fall off this stack */
-    c = S.ncull++; S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq;
+    c = S.ncull++; S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq; S.cull[c].set = INBOX_ON;
     S.pv_for = -1; S.cmp_for = -1; S.sel = -1;
     for (j = 1; j < R->n; j++) { int q = (k + j) % R->n; if (R->s[q].st == ST_DONE && !R->s[q].hid) { S.sel = q; break; } }
     vlog(VLOG_INFO, "pick", "%03d: %s seed %u thrown out (N)", S.item, S.m[s->model].id, s->seed);
@@ -2777,6 +2784,7 @@ static void inbox_show(int on) {
     int i, k;
     if (on == INBOX_ON || S.busy) return;
     settings(1); stop_reshape();
+    queue_save(); S.qrun = 0;          /* the queue is the set's own (WORK\queue.txt): saved here, the other set's read below */
     if (on) {
         snprintf(GAME_PATHS.spr, MAX_PATH, "%s", P_SPRITES); snprintf(GAME_PATHS.names, MAX_PATH, "%s", P_NAMES); snprintf(GAME_PATHS.work, MAX_PATH, "%s", WORK);
         GAME_PATHS.ndesc = N_DESC; for (i = 0; i < 4; i++) { snprintf(GAME_PATHS.desc[i], MAX_PATH, "%s", P_DESC[i]); GAME_PATHS.gd[i] = GAMEDIRS[i]; snprintf(GAME_PATHS.gtag[i], 16, "%s", GAMETAG[i]); }
@@ -2789,7 +2797,7 @@ static void inbox_show(int on) {
         N_DESC = GAME_PATHS.ndesc; for (i = 0; i < 4; i++) { snprintf(P_DESC[i], MAX_PATH, "%s", GAME_PATHS.desc[i]); GAMEDIRS[i] = GAME_PATHS.gd[i]; snprintf(GAMETAG[i], 16, "%s", GAME_PATHS.gtag[i]); }
         N_GAME = GAME_PATHS.ngame;
     }
-    INBOX_ON = on; mkdirs(WORK);
+    INBOX_ON = on; mkdirs(WORK); queue_load();
     for (k = 0; k < 512; k++) { S.name[k][0] = 0; free(S.desc[k]); S.desc[k] = NULL; }
     load_names(); for (k = 0; k < N_DESC; k++) load_desc(P_DESC[k]);
     scan_items(); S.pos = 0;
@@ -3537,7 +3545,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -3547,7 +3555,8 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--get") && i + 1 < argc) test_get = argv[++i];   /* Get pressed for that model first */
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--fake-draw") && i + 1 < argc) TEST_FAKEDRAW = atoi(argv[++i]);     /* drawing = a wait + the input picture (no GPU) */
-            else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                    /* "Keep writes an indexed PNG" on */
+            else if (!strcmp(argv[i], "--switch")) test_switch++;                                         /* after the keeps, before the undos: the other set shown */
+            else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                   /* "Keep writes an indexed PNG" on */
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
             else if (!strcmp(argv[i], "--inbox")) test_inbox = 1;                  /* take the sent pictures and show the inbox set */
@@ -3747,6 +3756,7 @@ static int gui(int argc, char **argv) {
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
             if (S.nr && S.sel < 0) { for (i = 0; i < S.r[S.cur].n; i++) if (S.r[S.cur].s[i].st == ST_DONE && !S.r[S.cur].s[i].hid) { S.sel = i; break; } if (S.sel >= 0) continue; }
             if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
+            if (!test_keep && test_switch) { vlog(VLOG_INFO, "selftest", "--switch: to %s", INBOX_ON ? "the game's set" : "the inbox set"); inbox_show(!INBOX_ON); test_switch--; continue; }
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
             if (test_keep && S.sel >= 0) {
                 static char g0[MAX_PATH], g1[MAX_PATH];
