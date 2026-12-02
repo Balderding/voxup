@@ -33,6 +33,7 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 
 | Check | What it proves |
 |---|---|
+| plain | (with `--llvm-env ENV.cmd`) `build.cmd` without `sd`, the ComfyUI-only build, compiles with no warning |
 | unit | `voxup --unitcheck tests\licences.txt` checks five things (below) |
 | golden | `voxup --goldencheck MANIFEST` (with `--golden`): a frozen corpus through the start set, every preset, outline 5, the EGA palette and more, against the sprites' pixel hashes as made once |
 | poll | the inbox's 2 s poll stays under 1 ms with 500 entries (imported.txt cached) |

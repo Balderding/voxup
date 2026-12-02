@@ -1,4 +1,9 @@
 /* pick/engine.c: moved out of pick.c unchanged (2026-12-02); pick.c includes it in this place: one translation unit as before */
+/* outside #if SD_BUILT: the rest of voxup and the self-test read them in the ComfyUI-only build too (review 12-02) */
+static volatile LONG SD_LOADING;     /* inside sd_ctx_create: it cannot be stopped, so quitting does not wait for it */
+static int TEST_LOADSLEEP;           /* self-test --load-sleep MS: a wait in place of loading (no engine, no GPU) */
+static int TEST_FAKEDRAW;            /* self-test --fake-draw MS: each picture is a wait, then the model's own input
+                                        picture saved as the drawing (no engine, no GPU) */
 #if SD_BUILT
 /* ---------------------------------------------------------------- the built-in engine (stable-diffusion.cpp) */
 /* SDX: the loaded model, kept between rounds; only the worker uses it. SDX_FAILED: a model that would not load this
@@ -40,10 +45,6 @@ static int vk_there(void) {
     }
     return VK_STATE;
 }
-static volatile LONG SD_LOADING;     /* inside sd_ctx_create: it cannot be stopped, so quitting does not wait for it */
-static int TEST_LOADSLEEP;           /* self-test --load-sleep MS: a wait in place of loading (no engine, no GPU) */
-static int TEST_FAKEDRAW;            /* self-test --fake-draw MS: each picture is a wait, then the model's own input
-                                        picture saved as the drawing (no engine, no GPU) */
 static int sd_load(int model) {
     Model *M = &S.m[model]; sd_ctx_opt_t *o; int i; char v[MAX_PATH + 600]; sd_status_t st;
     if (SDX && SDX_MODEL == model) return 1;
@@ -142,6 +143,8 @@ again:
         int comfy_ok = -1, last_model = -1; unsigned char *pic = NULL, pic_fail = 0, freed = 0;
 #if SD_BUILT
         SDX_FAILED = -1;      /* a model that failed last round may load now (its files may have been got since) */
+#else
+        (void)freed;          /* only the built-in engine's picture is freed */
 #endif
         for (;;) {
             Shot *s = NULL; int sd; DWORD t1;

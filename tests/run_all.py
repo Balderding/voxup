@@ -3,7 +3,8 @@
 # the user's own work folder or out\inbox is touched. No GPU: drawings come from --fake-draw.
 #
 #   python -I tests\run_all.py --exe TEST.exe --work SCRATCH --sprites ORIGINALS --models MODELS --model-files FILES
-#                              --model ID [--base-exe BASE.exe] [--pick PICKDIR] [--pngcheck PNGCHECK.exe] [--only NAME,...]
+#                              --model ID [--base-exe BASE.exe] [--pick PICKDIR] [--pngcheck PNGCHECK.exe]
+#                              [--golden MANIFEST] [--llvm-env ENV.cmd] [--only NAME,...]
 #
 #   --exe          the voxup.exe to test (build one with OUTEXE=..., never over an open voxup.exe)
 #   --work         a scratch folder for the test folders (made; its test folders are replaced on each run)
@@ -12,8 +13,8 @@
 #   --model        a model id that is ready there (its files present); only its name is used, nothing is drawn
 #   --base-exe     an earlier voxup.exe: Keep must write byte-identical files to it (with the new options off)
 #   --pick         a work folder with drawings: --shrinkcheck on it (read only)
-#   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus
 #   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus beside it
+#   --llvm-env     a .cmd that puts clang on the PATH (build.cmd's LLVM_ENV): build.cmd without sd is compiled too
 #   --pngcheck     tests\pngcheck.c built against uwr's png.c: the indexed keep decoded by the game's own reader
 # Exit code 0 when every check passed; each check prints PASS / FAIL / SKIP lines.
 import argparse, hashlib, os, shutil, struct, subprocess, sys, time, zlib
@@ -320,7 +321,22 @@ def t_golden():
     report("--goldencheck (the start set, every preset, outline 5, EGA ...)", r.returncode == 0 and last.endswith(" 0 differ") and not last.startswith("0 "), last)
 
 
-CHECKS = {"unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def t_plain_build():
+    """build.cmd without sd (voxup drawing with ComfyUI only) must still compile, with no warning (review 12-02)"""
+    if not A.llvm_env: return report("build.cmd without sd compiles", None, "no --llvm-env")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, LLVM_ENV=A.llvm_env, OUTEXE=os.path.join(A.work, "plain", "voxup-plain.exe"), OBJDIR=os.path.join(A.work, "plain", "obj"))
+    os.makedirs(os.path.join(A.work, "plain"), exist_ok=True)
+    exe = env["OUTEXE"]
+    if os.path.exists(exe): os.remove(exe)        # this check's own build
+    r = subprocess.run(["cmd", "/c", os.path.join(root, "build.cmd")], env=env, capture_output=True, text=True, creationflags=HIDDEN)
+    out = r.stdout + r.stderr
+    probs = [l for l in out.splitlines() if " error" in l or "warning:" in l]
+    for l in probs[:5]: print("      ", l[:160])
+    report("build.cmd without sd compiles, no warning", r.returncode == 0 and os.path.exists(exe) and not probs, "%d problem lines" % len(probs))
+
+
+CHECKS = {"plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch}
 
 
@@ -328,9 +344,9 @@ def main():
     global A
     ap = argparse.ArgumentParser()
     for k in ("exe", "work", "sprites", "models", "model-files", "model"): ap.add_argument("--" + k, required=True)
-    for k in ("base-exe", "pick", "pngcheck", "golden", "only"): ap.add_argument("--" + k)
+    for k in ("base-exe", "pick", "pngcheck", "golden", "llvm-env", "only"): ap.add_argument("--" + k)
     A = ap.parse_args()
-    for k in ("exe", "work", "sprites", "models", "model_files", "base_exe", "pick", "pngcheck", "golden"):
+    for k in ("exe", "work", "sprites", "models", "model_files", "base_exe", "pick", "pngcheck", "golden", "llvm_env"):
         if getattr(A, k): setattr(A, k, os.path.abspath(getattr(A, k)))
     os.makedirs(A.work, exist_ok=True)
     t0 = time.time()
