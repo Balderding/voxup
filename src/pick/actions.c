@@ -228,7 +228,7 @@ static int hotkey(int vk) {
     case VK_RETURN: case 'K': if (!ctrl) keep_next(); return 1;
     case VK_DELETE: case 'X': redraw_one(S.sel); return 1;
     case 'N': if (!ctrl) cull_one(S.sel); return !ctrl;
-    case 'Z': if (ctrl && !busy) undo_any(); else if (ctrl && (S.nundo || S.ncull)) status("Undo after the round is drawn, or Esc to stop it first."); return ctrl;
+    case 'Z': if (ctrl && !busy) undo_any(); else if (ctrl && (S.nundo || S.nsundo || S.ncull)) status("Undo after the round is drawn, or Esc to stop it first."); return ctrl;
     case VK_ESCAPE: if (busy && !S.stop) { InterlockedExchange(&S.stop, 1); status("Stopping after this picture...");
 #if SD_BUILT
                         if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);

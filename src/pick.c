@@ -175,7 +175,7 @@ static struct {
     int keep_indexed;                           /* A2: Keep writes an indexed PNG (pick.ini keep_indexed=1; off by default) */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
-    struct { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; int set; } undo[64]; int nundo;
+    struct UndoE { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; int set; } undo[64], sundo[64]; int nundo, nsundo;   /* keeps; setting changes (review 12-02: own stack) */
     struct { int item, round, k, model; unsigned seed, seq; int set; } cull[64]; int ncull; unsigned useq;
     /* set: INBOX_ON when the entry was made; Ctrl+Z refuses an entry of the other set (the folders differ: review 12-02) */   /* N's throw-outs: their own undo stack, so
                                                     they never push a keep off the other one; seq orders the two for Ctrl+Z */   /* own: the item's own settings were changed */   /* B5: 1 a keep, 2 the settings before a change */
@@ -463,7 +463,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_churn = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -474,6 +474,8 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--load-sleep") && i + 1 < argc) TEST_LOADSLEEP = atoi(argv[++i]);   /* loading = a wait (no engine) */
             else if (!strcmp(argv[i], "--fake-draw") && i + 1 < argc) TEST_FAKEDRAW = atoi(argv[++i]);     /* drawing = a wait + the input picture (no GPU) */
             else if (!strcmp(argv[i], "--poll-time")) test_poll = 1;                                     /* the inbox poll timed (with --inbox-dir) */
+            else if (!strcmp(argv[i], "--churn") && i + 1 < argc) test_churn = atoi(argv[++i]);              /* after the keeps: that many setting changes, each its own undo entry */
+            else if (!strcmp(argv[i], "--undos") && i + 1 < argc) test_undo += atoi(argv[++i]);              /* Ctrl+Z that many times (after the keeps) */
             else if (!strcmp(argv[i], "--switch")) test_switch++;                                         /* after the keeps, before the undos: the other set shown */
             else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                   /* "Keep writes an indexed PNG" on */
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
@@ -684,6 +686,7 @@ static int gui(int argc, char **argv) {
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
             if (S.nr && S.sel < 0) { for (i = 0; i < S.r[S.cur].n; i++) if (S.r[S.cur].s[i].st == ST_DONE && !S.r[S.cur].s[i].hid) { S.sel = i; break; } if (S.sel >= 0) continue; }
             if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
+            if (!test_keep && test_churn) { TEST_NOMERGE = 1; S.opt.dither_amt = (S.opt.dither_amt + 1) % 100; opt_check(); TEST_NOMERGE = 0; if (!--test_churn) vlog(VLOG_INFO, "selftest", "--churn: done"); continue; }
             if (!test_keep && test_switch) { vlog(VLOG_INFO, "selftest", "--switch: to %s", INBOX_ON ? "the game's set" : "the inbox set"); inbox_show(!INBOX_ON); test_switch--; continue; }
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
             if (test_keep && S.sel >= 0) {

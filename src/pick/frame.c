@@ -483,12 +483,12 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The model's drawing", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_draw) nk_image(ctx, nkimg(S.pv_draw, 192, 192));
-            if (S.nundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
+            if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
             s_check(ctx, "After Keep: the next new item", &S.auto_next);
             { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); }
         } else {
             nk_label_colored(ctx, "Click a picture to choose it (or the arrow keys).", NK_TEXT_LEFT, DIM);
-            if (S.nundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
+            if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
             s_check(ctx, "After Keep: the next new item", &S.auto_next); nk_layout_row_dynamic(ctx, 20, 1);
             { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); nk_layout_row_dynamic(ctx, 20, 1); }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The original", NK_TEXT_LEFT, DIM);

@@ -271,6 +271,8 @@ static int UNDOING;
 /* a shrink setting changed: a new generation, the shown round made again (the main loop each frame; keep() too, so a
    key that changes a setting and Enter in the same batch keep the new one, review 2 P3-5) */
 static int palette_apply(const ShrinkOpt *o, int nlist, const int *list);
+static int TEST_NOMERGE;     /* self-test --churn: each setting change its own undo entry (no 700 ms merging) */
+static int undo_newest(void);   /* pick/keep.c: which undo stack holds the newest entry */
 static void opt_check(void) {
     static ShrinkOpt last; static int have, last_item = -1; static DWORD last_t; static unsigned pal_key;
     if (S.opt.colours == C_PALETTE) {    /* a new palette (another one chosen, its file, the Find box for the set's): the round remade */
@@ -284,9 +286,9 @@ static void opt_check(void) {
     if (!have || memcmp(&last, &S.opt, sizeof last)) {
         if (have) {
             InterlockedIncrement(&S.optgen); kick_reshape(); if (S.own_opt) item_opt_save(S.item);
-            if (!UNDOING && last_item == S.item && (GetTickCount() - last_t > 700 || !S.nundo || S.undo[S.nundo - 1].kind != 2)) {
-                int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-                u = S.nundo++; S.undo[u].kind = 2; S.undo[u].item = S.item; S.undo[u].opt = last; S.undo[u].own = S.own_opt; S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON;     /* the settings from before */
+            if (!UNDOING && last_item == S.item && (TEST_NOMERGE || GetTickCount() - last_t > 700 || undo_newest() != 2)) {
+                int u; if (S.nsundo == 64) { memmove(&S.sundo[0], &S.sundo[1], sizeof S.sundo[0] * 63); S.nsundo--; }   /* only setting changes fall off this stack */
+                u = S.nsundo++; S.sundo[u].kind = 2; S.sundo[u].item = S.item; S.sundo[u].opt = last; S.sundo[u].own = S.own_opt; S.sundo[u].seq = ++S.useq; S.sundo[u].set = INBOX_ON;     /* the settings from before */
             }
             last_t = GetTickCount();
         }

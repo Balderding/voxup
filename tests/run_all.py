@@ -336,7 +336,18 @@ def t_plain_build():
     report("build.cmd without sd compiles, no warning", r.returncode == 0 and os.path.exists(exe) and not probs, "%d problem lines" % len(probs))
 
 
-CHECKS = {"plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def t_keep_not_pushed_off():
+    """a keep, then 70 setting changes (more than the 64 undo places), then 71 Ctrl+Z: the keep is still undone last"""
+    src = seeded("seed_churn"); T = folder("churn")
+    shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
+    log = run(T, ["4", "--keep", "--churn", "70", "--undos", "71"])
+    kt = os.path.join(T, "pick-selftest", "keep.txt")
+    undone = os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read()
+    settings = log.count("settings back to before")
+    report("setting changes never push a keep off the undo stack", undone and " ERR " not in log, "keep undone: %s, setting changes undone: %d" % (undone, settings))
+
+
+CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch}
 
 

@@ -33,6 +33,7 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 
 | Check | What it proves |
 |---|---|
+| churn | a keep, then 70 setting changes, then 71 Ctrl+Z: the keep is still undone (setting changes have their own stack) |
 | plain | (with `--llvm-env ENV.cmd`) `build.cmd` without `sd`, the ComfyUI-only build, compiles with no warning |
 | unit | `voxup --unitcheck tests\licences.txt` checks five things (below) |
 | golden | `voxup --goldencheck MANIFEST` (with `--golden`): a frozen corpus through the start set, every preset, outline 5, the EGA palette and more, against the sprites' pixel hashes as made once |

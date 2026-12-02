@@ -154,33 +154,45 @@ static void undo_keep(void) {
 
 /* Ctrl+Z: the last thing done this session, a keep or a setting change (B5) */
 static void uncull(void);
-static int cull_newer(void) { return S.ncull && (!S.nundo || S.cull[S.ncull - 1].seq > S.undo[S.nundo - 1].seq); }
-static int undo_set(void) { return cull_newer() ? S.cull[S.ncull - 1].set : S.undo[S.nundo - 1].set; }   /* the set the next undo belongs to */
+/* three undo stacks (review 12-02): keeps (S.undo), setting changes (S.sundo) and N's culls (S.cull), 64 each, so a
+   setting change or a cull never pushes a keep off; the newest entry of any of them (seq) is undone first.
+   undo_newest: 0 nothing, 1 a keep, 2 a setting change, 3 a cull */
+static int undo_newest(void) {
+    unsigned k = S.nundo ? S.undo[S.nundo - 1].seq : 0, st = S.nsundo ? S.sundo[S.nsundo - 1].seq : 0, c = S.ncull ? S.cull[S.ncull - 1].seq : 0;
+    if (S.ncull && (!S.nundo || c > k) && (!S.nsundo || c > st)) return 3;
+    if (S.nsundo && (!S.nundo || st > k)) return 2;
+    return S.nundo ? 1 : 0;
+}
+static int undo_set(void) {   /* the set the next undo belongs to */
+    int w = undo_newest(); return w == 3 ? S.cull[S.ncull - 1].set : w == 2 ? S.sundo[S.nsundo - 1].set : S.undo[S.nundo - 1].set; }
 static const char *SET_NAME(int on) { return on ? "the inbox set" : "the game's set"; }
 static void undo_any(void) {
-    int u;
-    if ((!S.nundo && !S.ncull) || S.busy) return;
+    int u, w = undo_newest();
+    if (!w || S.busy) return;
     if (undo_set() != INBOX_ON) {      /* review 12-02: its folders are the other set's; it stays on the stack */
         status("The last thing to undo was done in %s: show it (Pictures) to undo it.", SET_NAME(undo_set()));
         vlog(VLOG_INFO, "undo", "refused: the entry is from %s, %s is shown", SET_NAME(undo_set()), SET_NAME(INBOX_ON)); return; }
-    if (cull_newer()) { uncull(); return; }
-    u = --S.nundo;
-    if (S.undo[u].kind == 1) {
+    if (w == 3) { uncull(); return; }
+    if (w == 1) {
+        u = --S.nundo;
         S.undo_item = S.undo[u].item; memcpy(S.undo_had, S.undo[u].had, sizeof S.undo_had); snprintf(S.undo_stamp, sizeof S.undo_stamp, "%s", S.undo[u].stamp);
-        undo_keep();
-    } else if (S.undo[u].item == S.item || (!S.undo[u].own && !S.own_opt)) {     /* the common settings: from any item (review 3, P3-7) */
-        char d[600]; S.opt = S.undo[u].opt; UNDOING = 1;
+        undo_keep(); return;
+    }
+    u = S.nsundo - 1;
+    if (S.sundo[u].item == S.item || (!S.sundo[u].own && !S.own_opt)) {     /* the common settings: from any item (review 3, P3-7) */
+        char d[600]; S.nsundo--; S.opt = S.sundo[u].opt; UNDOING = 1;
         shrink_describe(&S.opt, d, sizeof d); vlog(VLOG_INFO, "undo", "settings back to before: %s", d);
         status("Settings back to how they were (Ctrl+Z again goes further back).");
-    } else status("That setting change was on item %03d: go there to undo it.", S.undo[u].item), S.nundo++;
+    } else status("That setting change was on item %03d: go there to undo it.", S.sundo[u].item);
 }
 static const char *undo_what(char *b, size_t n) {
-    if (!S.nundo && !S.ncull) { b[0] = 0; return b; }
+    int w = undo_newest();
+    if (!w) { b[0] = 0; return b; }
     if (undo_set() != INBOX_ON) snprintf(b, n, "Undo: show %s first", SET_NAME(undo_set()));
-    else if (cull_newer()) snprintf(b, n, "Bring back the thrown-out picture (Ctrl+Z)");
-    else if (S.undo[S.nundo - 1].kind == 1) snprintf(b, n, "Undo the keep of %03d (Ctrl+Z)", S.undo[S.nundo - 1].item);
-    else if (!(S.undo[S.nundo - 1].item == S.item || (!S.undo[S.nundo - 1].own && !S.own_opt)))     /* undo_any's own test (review 4, P3-7) */
-        snprintf(b, n, "Undo the setting change on %03d (go to it)", S.undo[S.nundo - 1].item);
+    else if (w == 3) snprintf(b, n, "Bring back the thrown-out picture (Ctrl+Z)");
+    else if (w == 1) snprintf(b, n, "Undo the keep of %03d (Ctrl+Z)", S.undo[S.nundo - 1].item);
+    else if (!(S.sundo[S.nsundo - 1].item == S.item || (!S.sundo[S.nsundo - 1].own && !S.own_opt)))     /* undo_any's own test (review 4, P3-7) */
+        snprintf(b, n, "Undo the setting change on %03d (go to it)", S.sundo[S.nsundo - 1].item);
     else snprintf(b, n, "Undo the setting change (Ctrl+Z)");
     return b;
 }
