@@ -20,13 +20,18 @@ static void png_chunk(Buf *b, const char *type, const unsigned char *d, unsigned
     c = png_crc((const unsigned char *)type, 4, 0xFFFFFFFFu); if (n) c = png_crc(d, n, c); c ^= 0xFFFFFFFFu;
     t[0] = (unsigned char)(c >> 24); t[1] = (unsigned char)(c >> 16); t[2] = (unsigned char)(c >> 8); t[3] = (unsigned char)c; buf_add(b, t, 4);
 }
-static int png_indexed(const unsigned char *px, int w, int h, Buf *out, int *ncol) {
-    unsigned char pal[256 * 3], order[256 * 3], *raw; int np = 0, no = 0, i, j, clear = 0, zl = 0; unsigned char *z;
-    for (i = 0; i < w * h; i++) { if (px[i * 4 + 3] != 0 && px[i * 4 + 3] != 255) return 0; clear |= px[i * 4 + 3] == 0; }
-    if (clear) { pal[0] = pal[1] = pal[2] = 0; np = 1; }
+/* the colour order an indexed PNG follows (the list above); Keep's recipe records it, so a replay needs no palette file */
+static int index_order(unsigned char order[256 * 3]) {
+    int no = 0, i;
     if (S.opt.colours == C_PALETTE && S.opt.palid == PAL_FILE && P_PALETTE[0]) no = pal_file(P_PALETTE, order);
     else if (S.opt.colours == C_PALETTE && S.opt.palid > PAL_FILE && S.opt.palid < PAL_SET) no = pal_hexlist(PAL_HEX[S.opt.palid], order);
     else for (i = 0; i < 256; i++) if (S.orig[i * 4 + 3] >= 128) no = pal_add(order, no, S.orig[i * 4], S.orig[i * 4 + 1], S.orig[i * 4 + 2]);
+    return no;
+}
+static int png_indexed_by(const unsigned char *px, int w, int h, const unsigned char *order, int no, Buf *out, int *ncol) {
+    unsigned char pal[256 * 3], *raw; int np = 0, i, j, clear = 0, zl = 0; unsigned char *z;
+    for (i = 0; i < w * h; i++) { if (px[i * 4 + 3] != 0 && px[i * 4 + 3] != 255) return 0; clear |= px[i * 4 + 3] == 0; }
+    if (clear) { pal[0] = pal[1] = pal[2] = 0; np = 1; }
     for (i = 0; i < no; i++) {          /* the order's colours the sprite uses, in that order */
         int used = 0; for (j = 0; j < w * h && !used; j++) used = px[j * 4 + 3] && !memcmp(px + j * 4, order + i * 3, 3);
         if (used) { if (np >= 256) return 0; memcpy(pal + np * 3, order + i * 3, 3); np++; }
@@ -51,13 +56,19 @@ static int png_indexed(const unsigned char *px, int w, int h, Buf *out, int *nco
     }
     free(z); *ncol = np; return 1;
 }
+static int png_indexed(const unsigned char *px, int w, int h, Buf *out, int *ncol) {    /* in the order the settings give */
+    unsigned char order[256 * 3]; int no = index_order(order); return png_indexed_by(px, w, h, order, no, out, ncol); }
 /* the kept picture written as the settings say: indexed when wanted and possible, else RGBA (as before A2) */
 static int keep_write(const char *dst, const unsigned char *px, int rw, int rh, const Buf *ix) {
+    Buf b = { 0 }; int ok;
     if (ix && ix->n) return write_all(dst, ix->p, ix->n);
-    return stbi_write_png(dst, rw, rh, 4, px, rw * 4);
+    if (!stbi_write_png_to_func(png_cb, &b, rw, rh, 4, px, rw * 4) || !b.n) { free(b.p); vlog(VLOG_ERR, "keep", "could not make the PNG for %s", dst); return 0; }
+    ok = write_all(dst, b.p, b.n); free(b.p); return ok;     /* the same bytes stbi_write_png wrote, now via NAME.tmp (item 8) */
 }
+static void recipe_make(Buf *b, const Shot *s, int item, int rw, int rh, const unsigned char *order, int norder);   /* pick/replay.c */
+static void recipe_file(Buf *b, const char *path);
 static void keep(void) {
-    Buf ix = { 0 }; int ixn = 0; const char *ixnote = "";
+    Buf ix = { 0 }, rc = { 0 }; int ixn = 0, nord = 0, indexed = 0; const char *ixnote = ""; unsigned char ord[256 * 3];
     Shot *s; char dst[MAX_PATH], bk[MAX_PATH], line[6000], d[4096], stamp[32], how[600]; int i, ok = 1, rw, rh; unsigned char *px; time_t t = time(NULL); struct tm *tm = localtime(&t);
     if (S.sel < 0 || S.cur >= S.nr || S.sel >= S.r[S.cur].n) return;
     s = &S.r[S.cur].s[S.sel];
@@ -80,10 +91,12 @@ static void keep(void) {
     EnterCriticalSection(&S.cs); rw = s->rw; rh = s->rh; px = xmalloc((size_t)rw * rh * 4); memcpy(px, s->res, (size_t)rw * rh * 4); LeaveCriticalSection(&S.cs);
     shrink_describe(&S.opt, how, sizeof how);
     if (S.keep_indexed) {      /* A2: decided once, before any folder is written, so every folder gets the same file */
-        if (png_indexed(px, rw, rh, &ix, &ixn)) snprintf(how + strlen(how), sizeof how - strlen(how), " | indexed PNG, %d colours", ixn);
+        nord = index_order(ord);
+        if ((indexed = png_indexed_by(px, rw, rh, ord, nord, &ix, &ixn))) snprintf(how + strlen(how), sizeof how - strlen(how), " | indexed PNG, %d colours", ixn);
         else { free(ix.p); memset(&ix, 0, sizeof ix); ixnote = " (RGBA: it has more than 256 colours or half-clear pixels, too many for an indexed PNG)";
                vlog(VLOG_WARN, "keep", "%03d: written as RGBA, not indexed: more than 256 colours or half-clear pixels", S.item); }
     }
+    recipe_make(&rc, s, S.item, rw, rh, indexed ? ord : NULL, nord);     /* what a replay needs to make it again (item 19) */
     if (rw > GAME_MAX || rh > GAME_MAX || !N_GAME) {    /* bigger than the game takes (voxup.ini game_max), or no game folder: WORK\export */
         snprintf(dst, sizeof dst, "%s\\export", WORK); mkdirs(dst);
         snprintf(dst + strlen(dst), sizeof dst - strlen(dst), "\\%03d_%dx%d_%s_s%u.png", S.item, rw, rh, S.m[s->model].id, s->seed);
@@ -94,7 +107,9 @@ static void keep(void) {
         round_desc(S.item, S.cur, S.m[s->model].id, s->seed, d, sizeof d);
         snprintf(line, sizeof line, "%s  %03d %s  %s seed %u  round %d  %dx%d  shrink: %s  EXPORT %s  | %s", stamp, S.item, S.name[S.item], S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, dst, d);
         snprintf(bk, sizeof bk, "%s\\keep.txt", WORK); append_line(bk, line);
-        S.nkeeps++; return;
+        recipe_file(&rc, dst); snprintf(bk, sizeof bk, "%.*s.recipe.txt", (int)strlen(dst) - 4, dst);    /* NNN_..._sSEED.recipe.txt beside it */
+        if (!write_all(bk, rc.p, rc.n)) vlog(VLOG_WARN, "keep", "could not write %s", bk);
+        free(rc.p); S.nkeeps++; return;
     }
     for (i = 0; i < N_GAME; i++) {
         snprintf(dst, sizeof dst, "%s\\%03d.png", GAMEDIRS[i], S.item);
@@ -116,15 +131,25 @@ static void keep(void) {
     snprintf(line, sizeof line, "%s  %03d %s  %s seed %u  round %d  %dx%d  shrink: %s  | %s", stamp, S.item, S.name[S.item], S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, d);
     snprintf(dst, sizeof dst, "%s\\keep.txt", WORK); append_line(dst, line);
     itemdir(S.item, dst, sizeof dst); strcat(dst, "\\kept.txt");
-    snprintf(line, sizeof line, "%s seed %u (round %d, %dx%d, %s, %s)", S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, stamp); write_all(dst, line, strlen(line));
+    snprintf(line, sizeof line, "%s seed %u (round %d, %dx%d, %s, %s)\r\n", S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, stamp);
+    {   Buf kb = { 0 }; char gp[MAX_PATH]; snprintf(gp, sizeof gp, "%s\\%03d.png", GAMEDIRS[0], S.item); recipe_file(&rc, gp);
+        buf_str(&kb, line); buf_add(&kb, rc.p, rc.n);      /* line 1 as before (the window shows it), then the recipe */
+        write_all(dst, kb.p, kb.n); free(kb.p); free(rc.p); }
     S.kept[S.item] = 1; read_kept(S.item);
     S.undo_item = S.item; snprintf(S.undo_stamp, sizeof S.undo_stamp, "%s", stamp);
-    {   int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-        u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON; }
+    {   int u = UNDO_PUSH(S.undo, S.nundo); S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON; }
     S.nkeeps++;
     if (ok) status("Kept %s seed %u as %03d's new picture (%s%s)%s.", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "", ixnote);
     else status("Keep failed for part of it: %s", vlog_last());
 }
+/* this round's picture is the item's kept one: kept.txt (S.keptinfo) names its model, seed and round */
+static int shot_kept(int round, const Shot *s) {
+    char w[160]; int n;
+    if (!S.keptinfo[0]) return 0;
+    n = snprintf(w, sizeof w, "Kept: %s seed %u (round %d,", S.m[s->model].name, s->seed, round + 1);
+    return n > 0 && n < (int)sizeof w && !strncmp(S.keptinfo, w, (size_t)n);
+}
+static char ROUND_HEAD[200];      /* the round line over the pictures as last drawn (the self-test logs it) */
 /* the last keep taken back: each game folder gets its picture from before (backup\STAMP); where there was none, the
    kept picture is moved to backup\STAMP-undone (nothing is deleted). kept.txt becomes kept-undone.txt */
 static void undo_keep(void) {

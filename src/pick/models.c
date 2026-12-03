@@ -137,6 +137,7 @@ static HBITMAP mkbmp(const unsigned char *rgba, int w, int h, int scale, int rgb
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24; bi.bmiHeader.biCompression = BI_RGB;
     b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
     if (!b) return NULL;
+    gyf_forget(b);      /* the GUICy face keeps a copy per bitmap handle: this handle is a new picture now */
     row = (W * 3 + 3) & ~3; q = W / 16 > 0 ? W / 16 : 1;
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
         const unsigned char *p = rgb3 ? rgba + ((size_t)(y / scale) * w + x / scale) * 3 : rgba + ((size_t)(y / scale) * w + x / scale) * 4;
@@ -223,6 +224,14 @@ static void outline_for(ShrinkOpt *o, int src) {
     if (o->outline != O_AUTO) return;
     o->outline = (src == FROM_UP && S.has_up ? orig_outlined(S.up, 32, 32) : orig_outlined(S.orig, 16, 16)) ? O_BLACK4 : O_NONE;
 }
+/* what shrink() is given for a shot: the settings with the model's own keys, the outline decided, and the picture it
+   is fitted into. reshape_one and Keep's recipe (pick/replay.c) both come here, so a recipe is what the sprite was made with */
+static const unsigned char *shot_shrink_args(const Shot *s, const ShrinkOpt *o, ShrinkOpt *oo, int *fw, int *fh) {
+    *oo = *o;
+    if (s->model >= 0 && s->model < S.nm && S.m[s->model].shrink[0]) model_shrink_apply(oo, S.m[s->model].shrink);   /* Iris's own keys */
+    outline_for(oo, s->src);
+    return fit_for(s->src, oo, fw, fh);
+}
 static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
     unsigned char *out; int W, H;      /* its own buffer: the reshaper and the drawing thread both come here (review A1) */
     if (!s->drw) {
@@ -230,12 +239,9 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
     }
     shrink_size(o, 16, 16, &W, &H);
-    { ShrinkOpt oo = *o;
-      if (s->model >= 0 && s->model < S.nm && S.m[s->model].shrink[0]) model_shrink_apply(&oo, S.m[s->model].shrink);   /* Iris's own keys */
-      outline_for(&oo, s->src);
+    { ShrinkOpt oo; int fw, fh; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh);
       out = xmalloc(128 * 128 * 4);
-      { int fw, fh; const unsigned char *fp = fit_for(s->src, &oo, &fw, &fh);
-        if (shrink(s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen); else s->gen = gen; }
+      if (shrink(s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen); else s->gen = gen;
       free(out); }
 }
 /* the reshaper's thread: its item is fixed when it starts (never S.item, which choose() changes), and stop_reshape

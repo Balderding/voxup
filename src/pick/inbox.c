@@ -195,6 +195,17 @@ static void inbox_show(int on) {
     if (S.nlist) choose(0);
     vlog(VLOG_INFO, "inbox", "%s: %d items", on ? "the inbox set shown" : "the game's sprites shown", S.nlist);
 }
+/* the Pictures switch: the buttons and the keys (I: the inbox set, G: the game's; review item 13) go this one way.
+   The inbox one takes new pictures in first (also when it is shown already). inbox_show keeps the queue in its own
+   set and the undo stacks are tagged with their set (38caac2), so a key switch is as safe as a click. */
+static void pictures_set(int on) {
+    if (S.busy) { status("A round is drawing: switch when it is done (Esc stops it)."); return; }
+    if (!on) { if (INBOX_ON) inbox_show(0); else status("The game's pictures are shown already."); return; }
+    {   int got = inbox_take(); char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\000.png", INBOX_SPR);
+        if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
+        else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
+    }
+}
 /* ---------------------------------------------------------------- Write credits (C, or the button under Pictures while
    the inbox set is shown): CREDITS.txt beside the kept inbox pictures and their NNN.LICENSE.txt files, in GAMEDIRS[0]
    (keep.c copies each licence there and nowhere else; it is the set's own kept folder, out\inbox-set\kept). Only while
@@ -234,7 +245,7 @@ static int credit_needed(const char *lic) {    /* 1: CC-BY or OGA-BY (a BY anywh
     return by && (cc || oga);
 }
 static void write_credits(void) {
-    char dir[MAX_PATH], path[MAX_PATH], tmp[MAX_PATH + 8], p[MAX_PATH], lby[400] = "", lfree[400] = ""; Buf by = { 0 }, fr = { 0 }, out = { 0 };
+    char dir[MAX_PATH], path[MAX_PATH], p[MAX_PATH], lby[400] = "", lfree[400] = ""; Buf by = { 0 }, fr = { 0 }, out = { 0 };
     int k, nby = 0, nfree = 0, nmiss = 0;
     if (!INBOX_ON || !N_GAME) {
         status("Write credits is for the inbox set: show it first (Pictures: Inbox). The game's folders never get a CREDITS.txt.");
@@ -277,12 +288,9 @@ static void write_credits(void) {
         if (nfree) buf_add(&out, fr.p, fr.n); else buf_str(&out, "(none)\r\n\r\n");
     }
     free(by.p); free(fr.p);
-    mkdirs(dir); snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    if (!write_all(tmp, out.p, out.n)) { free(out.p); status("CREDITS.txt not written: %s", vlog_last()); return; }     /* write_all logged the path and the reason */
+    mkdirs(dir);
+    if (!write_all(path, out.p, out.n)) { free(out.p); status("CREDITS.txt not written: %s", vlog_last()); return; }     /* write_all goes via CREDITS.txt.tmp and logs the path and the reason */
     free(out.p);
-    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        vlog(VLOG_ERR, "credits", "could not put %s in place of %s: %s", tmp, path, vlog_errno());
-        status("CREDITS.txt not written: %s", vlog_last()); return; }
     vlog(VLOG_INFO, "credits", "wrote %s: %d needing credit (%s), %d without (%s)%s", path, nby, lby, nfree, lfree, nmiss ? ", some left out (licence unreadable)" : "");
     status("CREDITS.txt written: %d needing credit, %d without (%s)%s", nby, nfree, path, nmiss ? "; some kept ones left out, their licence could not be read (see Problem)" : ".");
 }

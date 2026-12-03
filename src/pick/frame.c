@@ -36,6 +36,13 @@ static void split_bar(struct nk_context *ctx, int which) {
     else if ((r & NK_EXT_SPLIT_PRESS) && S.fold[which - 1]) fold_set(which - 1, 0);
     else if ((r & NK_EXT_SPLIT_PRESS) && !S.drag) { S.drag = which; S.drag_x = ctx->input.mouse.pos.x; S.drag_w = S.split[which - 1]; S.want[which - 1] = S.drag_w; }
 }
+/* the rows under the picture in the right panel: Undo, "After Keep", "Keep writes an indexed PNG" (MCP review 12-02, item 11:
+   written out twice, with and without a picture chosen; pad = the 20-high row after each, as the no-picture side had it) */
+static void keep_rows(struct nk_context *ctx, int busy, int pad) {
+    if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); if (pad) nk_layout_row_dynamic(ctx, 20, 1); }
+    s_check(ctx, "After Keep: the next new item", &S.auto_next); if (pad) nk_layout_row_dynamic(ctx, 20, 1);
+    { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); if (pad) nk_layout_row_dynamic(ctx, 20, 1); }
+}
 static int gui_frame(struct nk_context *ctx, int W, int H) {
     char lab[700]; int i, busy = S.busy != 0, gw;
     nk_ext_frame(GetTickCount());
@@ -67,13 +74,13 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             static DWORD last; static int waiting; static const int TW[] = { 62, 0, 0 };
             if (GetTickCount() - last > 2000) { last = GetTickCount(); waiting = inbox_waiting(); }
             nk_ext_row(ctx, 24, 3, TW); nk_label_colored(ctx, "Pictures", NK_TEXT_LEFT, DIM);
-            if (button(ctx, "The game's", !INBOX_ON, !busy)) inbox_show(0);
-            snprintf(lab, sizeof lab, waiting ? "Inbox (%d new)" : "Inbox", waiting);
-            if (button(ctx, lab, INBOX_ON, !busy)) {
-                int got = inbox_take(); char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\000.png", INBOX_SPR);
-                waiting = inbox_waiting();
-                if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
-                else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
+            {   struct nk_rect sb = nk_widget_bounds(ctx);      /* one click or one key each (G, I): pictures_set */
+                if (button(ctx, "The game's", !INBOX_ON, !busy)) pictures_set(0);
+                if (nk_input_is_mouse_hovering_rect(&ctx->input, sb)) nk_ext_tooltip(ctx, "The game's own pictures (G)");
+                snprintf(lab, sizeof lab, waiting ? "Inbox (%d new)" : "Inbox", waiting);
+                sb = nk_widget_bounds(ctx);
+                if (button(ctx, lab, INBOX_ON, !busy)) { pictures_set(1); waiting = inbox_waiting(); }
+                if (nk_input_is_mouse_hovering_rect(&ctx->input, sb)) nk_ext_tooltip(ctx, "The pictures sent from pixelhunter; new ones are taken in first (I)");
             }
             if (INBOX_ON) {      /* the kept inbox pictures' credits, one click (C); only here: the game's folders never get it */
                 static const int CW[] = { 62, 0 }; struct nk_rect cb; nk_ext_row(ctx, 24, 2, CW); nk_spacing(ctx, 1);
@@ -347,13 +354,14 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         }
         if (button(ctx, "< Back", 0, S.cur > 0)) { S.cur--; S.sel = -1; kick_reshape(); }
         if (button(ctx, "Next >", 0, S.cur < S.nr - 1)) { S.cur++; S.sel = -1; kick_reshape(); }
-        if (R) { int stale = 0; for (i = 0; i < R->n; i++) { kdone += R->s[i].st == ST_DONE; stale += R->s[i].st == ST_DONE && R->s[i].gen != S.optgen; }
-                 if (stale) snprintf(lab, sizeof lab, "Round %d of %d: remaking %d...", S.cur + 1, S.nr, stale);
-                 else snprintf(lab, sizeof lab, "Round %d of %d: %d drawn", S.cur + 1, S.nr, kdone); }
+        if (R) { int stale = 0, left = 0;     /* left: drawn, neither thrown out (N) nor kept: what a fast cull still has to look at (item 14) */
+                 for (i = 0; i < R->n; i++) { kdone += R->s[i].st == ST_DONE; stale += R->s[i].st == ST_DONE && R->s[i].gen != S.optgen; left += R->s[i].st == ST_DONE && !R->s[i].hid && !shot_kept(S.cur, &R->s[i]); }
+                 if (stale) snprintf(lab, sizeof lab, "Round %d of %d: %d left, remaking %d...", S.cur + 1, S.nr, left, stale);
+                 else snprintf(lab, sizeof lab, "Round %d of %d: %d drawn, %d left", S.cur + 1, S.nr, kdone, left); }
         else { int rd = 0; for (i = 0; i < S.nm; i++) rd += S.m[i].ready; snprintf(lab, sizeof lab, rd ? "No pictures yet: press Draw" : "No model yet: Get one above"); }
         {   struct nk_rect lb; if (S.ing < 360) nk_layout_row_dynamic(ctx, 20, 1);
-            lb = nk_widget_bounds(ctx); nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD);
-            if (nk_input_is_mouse_hovering_rect(&ctx->input, lb)) nk_ext_tooltip(ctx, lab); }
+            lb = nk_widget_bounds(ctx); nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD); snprintf(ROUND_HEAD, sizeof ROUND_HEAD, "%s", lab);
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, lb)) { char tt[760]; snprintf(tt, sizeof tt, R ? "%s (left: not thrown out, not kept)" : "%s", lab); nk_ext_tooltip(ctx, tt); } }
         /* 2026-11-21: the sprites in the original's colours (clamped) or the model's own; Keep takes the one shown */
         if (S.ing < 720) nk_layout_row_dynamic(ctx, 28, S.ing >= 300 ? 2 : 1);
         if (button(ctx, "Original's colours", S.opt.colours == C_ORIGINAL, 1)) S.opt.colours = C_ORIGINAL;
@@ -391,8 +399,9 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             nk_label_colored(ctx, S.keys_open ? "- Keys (click to fold)" : S.ing >= 420 ? "+ Keys: Space draws, Enter keeps, Esc stops (click for all)" : "+ Keys (click)", NK_TEXT_LEFT, DIM);
             if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, kb, nk_true)) S.keys_open = !S.keys_open;
             if (S.keys_open) {
-                nk_ext_wrap_label(ctx, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   N: throw out, no new one (next)   Space / Ctrl+Enter: draw   Esc: stop", DIM, S.ing);
-                nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets   C: write the inbox set's CREDITS.txt   Hold B: the chosen one and the original swap   V: the kept set (Esc closes)", DIM, S.ing);
+                char kl[1200]; key_list(kl, sizeof kl);     /* made from the key table hotkey() uses (pick/actions.c) */
+                nk_ext_wrap_label(ctx, "Mouse: click looks at a picture   double-click keeps it   right-click draws that one again", DIM, S.ing);
+                nk_ext_wrap_label(ctx, kl, DIM, S.ing);
             }
         }
         for (r = 0; R && r * S.per < R->n; r++) {
@@ -500,14 +509,10 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The model's drawing", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_draw) nk_image(ctx, nkimg(S.pv_draw, 192, 192));
-            if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
-            s_check(ctx, "After Keep: the next new item", &S.auto_next);
-            { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); }
+            keep_rows(ctx, busy, 0);   /* Undo (this session only), After Keep, indexed PNG */
         } else {
             nk_label_colored(ctx, "Click a picture to choose it (or the arrow keys).", NK_TEXT_LEFT, DIM);
-            if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
-            s_check(ctx, "After Keep: the next new item", &S.auto_next); nk_layout_row_dynamic(ctx, 20, 1);
-            { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); nk_layout_row_dynamic(ctx, 20, 1); }
+            keep_rows(ctx, busy, 1);
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The original", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_orig) nk_image(ctx, nkimg(S.pv_orig, 192, 192));
         }

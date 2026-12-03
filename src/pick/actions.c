@@ -128,8 +128,7 @@ static void cull_one(int k) {
     if (s->st != ST_DONE || s->hid) return;
     itemdir(S.item, p, sizeof p); strcat(p, "\\rejected.txt"); snprintf(l, sizeof l, "%s %u", S.m[s->model].id, s->seed); append_line(p, l);
     s->hid = 1;
-    if (S.ncull == 64) { memmove(&S.cull[0], &S.cull[1], sizeof S.cull[0] * 63); S.ncull--; }   /* only culls fall off this stack */
-    c = S.ncull++; S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq; S.cull[c].set = INBOX_ON;
+    c = UNDO_PUSH(S.cull, S.ncull); S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq; S.cull[c].set = INBOX_ON;
     S.pv_for = -1; S.cmp_for = -1; S.sel = -1;
     for (j = 1; j < R->n; j++) { int q = (k + j) % R->n; if (R->s[q].st == ST_DONE && !R->s[q].hid) { S.sel = q; break; } }
     vlog(VLOG_INFO, "pick", "%03d: %s seed %u thrown out (N)", S.item, S.m[s->model].id, s->seed);
@@ -217,45 +216,128 @@ static void move_sel(int dx, int dy) {
 static void fold_set(int side, int f);
 static void write_credits(void);     /* pick/inbox.c: CREDITS.txt for the kept inbox pictures (C) */
 static void set_tab(int t) { S.tab = t; if (S.fold[1]) fold_set(1, 0); }
+/* the keys: ONE table. hotkey() takes a key only through it, and the key list shown under the presets is made from it,
+   so the two never differ (MCP review 12-02, item 12). A key with Ctrl or Shift is its own entry: a key is taken only
+   with exactly the Ctrl / Shift the table says. K_TYPING: taken while a text box is typed in too (the rest go to the
+   text box). Entries next to each other with the same words are shown together ("PgUp / PgDn: item"); a run of more
+   than four shows its first and last only ("F1..F12"). --unitcheck checks the table (checks.c). */
+enum { KM_CTRL = 1, KM_SHIFT = 2, K_TYPING = 1 };
+typedef struct { int vk, mods, flags; const char *name, *say; int (*fn)(int vk); } KeyDef;
+static int k_item(int vk) { if (!S.busy) step_item(vk == VK_PRIOR ? -1 : 1); return 1; }
+static int k_move(int vk) { move_sel(vk == VK_LEFT ? -1 : vk == VK_RIGHT ? 1 : 0, vk == VK_UP ? -1 : vk == VK_DOWN ? 1 : 0); return 1; }
+static int k_fold(int vk) { int side = vk == VK_RIGHT || vk == VK_OEM_6; fold_set(side, !S.fold[side]); return 1; }   /* any layout (review 3, P3-7) */
+static int k_draw(int vk) { (void)vk; if (!S.busy) start_round(); return 1; }
+static int k_keep(int vk) { (void)vk; keep_next(); return 1; }
+static int k_redraw(int vk) { (void)vk; redraw_one(S.sel); return 1; }
+static int k_cull(int vk) { (void)vk; cull_one(S.sel); return 1; }
+static int k_undo(int vk) { (void)vk; if (!S.busy) undo_any(); else if (S.nundo || S.nsundo || S.ncull) status("Undo after the round is drawn, or Esc to stop it first."); return 1; }
 static int ov_is_open(void); static void ov_open(void); static void ov_close(void);   /* pick/overview.c */
-static int hotkey(int vk) {
-    int ctrl = GetKeyState(VK_CONTROL) < 0, busy = S.busy != 0;
-    if (ov_is_open()) { if (vk == VK_ESCAPE || vk == 'V') ov_close(); return 1; }      /* the kept-set page: read-only, Esc or V shuts it */
-    switch (vk) {
-    case VK_PRIOR: if (!busy) step_item(-1); return 1;
-    case VK_NEXT: if (!busy) step_item(1); return 1;
-    case VK_LEFT: if (ctrl) fold_set(0, !S.fold[0]); else move_sel(-1, 0); return 1;      /* Ctrl+Left / Right: fold a side, any layout (review 3, P3-7) */
-    case VK_RIGHT: if (ctrl) fold_set(1, !S.fold[1]); else move_sel(1, 0); return 1;
-    case VK_UP: move_sel(0, -1); return 1;
-    case VK_DOWN: move_sel(0, 1); return 1;
-    case VK_SPACE: if (!busy) start_round(); return 1;
-    case VK_RETURN: case 'K': if (!ctrl) keep_next(); return 1;
-    case VK_DELETE: case 'X': redraw_one(S.sel); return 1;
-    case 'N': if (!ctrl) cull_one(S.sel); return !ctrl;
-    case 'Z': if (ctrl && !busy) undo_any(); else if (ctrl && (S.nundo || S.nsundo || S.ncull)) status("Undo after the round is drawn, or Esc to stop it first."); return ctrl;
-    case VK_ESCAPE: if (busy && !S.stop) { InterlockedExchange(&S.stop, 1); status("Stopping after this picture...");
+static int k_esc(int vk) {
+    (void)vk;
+    if (ov_is_open()) { ov_close(); return 1; }     /* the kept-set page shut (review 16) */
+    if (S.typing) { S.unfocus = 1; return 1; }      /* out of the text box */
+    if (S.busy && !S.stop) { InterlockedExchange(&S.stop, 1); status("Stopping after this picture...");
 #if SD_BUILT
-                        if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);
+        if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);
 #endif
-                    } S.qrun = 0; return 1;
-    case VK_HOME: case VK_OEM_COMMA: if (S.cur > 0) { S.cur--; S.sel = -1; kick_reshape(); } return 1;
-    case VK_END: case VK_OEM_PERIOD: if (S.cur < S.nr - 1) { S.cur++; S.sel = -1; kick_reshape(); } return 1;
-    case 'F': if (ctrl) { S.find_focus = 1; return 1; } return 0;
-    case VK_OEM_4: if (ctrl) { fold_set(0, !S.fold[0]); return 1; } return 0;      /* Ctrl+[ : the left panel folded / open */
-    case VK_OEM_6: if (ctrl) { fold_set(1, !S.fold[1]); return 1; } return 0;      /* Ctrl+] : the right panel */
-    case VK_OEM_2: S.find_focus = 1; return 1;                     /* the / key */
-    case 'Q': queue_toggle(S.item); return 1;
-    case 'R': if (!busy && S.nq) { S.qrun = 1; status("Running the queue: a round for each of %d item(s).", S.nq); } return 1;
-    case '1': set_tab(0); return 1;
-    case '2': set_tab(1); return 1;
-    case '3': set_tab(2); return 1;
-    case 'O': S.opt.colours = C_ORIGINAL; return 1;
-    case 'M': S.opt.colours = C_OWN; return 1;
-    case 'C': if (!ctrl) write_credits(); return !ctrl;      /* the inbox set's CREDITS.txt (Ctrl+C left alone) */
-    case 'V': if (!ctrl) ov_open(); return !ctrl;            /* the kept-set page (review 16) */
-    case 'B': if (!ctrl) S.blink = 1; return !ctrl;          /* held: the chosen sprite and the original swap (WM_KEYUP ends it) */
     }
-    if (vk >= VK_F1 && vk <= VK_F12 && vk - VK_F1 < S.np && !S.phid[vk - VK_F1]) { preset_apply_to(&S.opt, vk - VK_F1); status("Preset: %s", S.pname[vk - VK_F1]); return 1; }
-    return 0;
+    S.qrun = 0; return 1;
 }
-
+static int k_round(int vk) {
+    if ((vk == VK_HOME || vk == VK_OEM_COMMA) && S.cur > 0) { S.cur--; S.sel = -1; kick_reshape(); }
+    else if ((vk == VK_END || vk == VK_OEM_PERIOD) && S.cur < S.nr - 1) { S.cur++; S.sel = -1; kick_reshape(); }
+    return 1;
+}
+static int k_find(int vk) { (void)vk; S.find_focus = 1; return 1; }
+static int k_queue(int vk) { (void)vk; queue_toggle(S.item); return 1; }
+static int k_run(int vk) { (void)vk; if (!S.busy && S.nq) { S.qrun = 1; status("Running the queue: a round for each of %d item(s).", S.nq); } return 1; }
+static int k_tab(int vk) { set_tab(vk - '1'); return 1; }
+static int k_colours(int vk) { S.opt.colours = vk == 'O' ? C_ORIGINAL : C_OWN; return 1; }
+static int k_credits(int vk) { (void)vk; write_credits(); return 1; }
+static void pictures_set(int on);     /* pick/inbox.c: the Pictures switch */
+static int k_set(int vk) { pictures_set(vk == 'I'); return 1; }
+/* review 16: the kept-set page (V; V again or Esc shuts it). The GUICy face does not draw it yet: there V says so */
+static int k_kept(int vk) {
+    (void)vk;
+    if (ov_is_open()) { ov_close(); return 1; }
+    if (FACE) { status("The kept-set page (V) is not in the GUICy face yet: start voxup without --face guicy to see it."); return 1; }
+    ov_open(); return 1;
+}
+/* review 15: B held swaps the chosen sprite and the original; the window procedure's WM_KEYUP (or a lost focus) ends
+   it. The GUICy face does not draw the swap: there B is not taken */
+static int k_blink(int vk) { (void)vk; if (FACE) return 0; S.blink = 1; return 1; }
+static int k_preset(int vk) {
+    int p = vk - VK_F1;
+    if (p < 0 || p >= S.np || S.phid[p]) return 0;   /* no such preset: the key is not taken */
+    preset_apply_to(&S.opt, p); status("Preset: %s", S.pname[p]); return 1;
+}
+static const KeyDef KEYS[] = {
+    { VK_SPACE, 0, 0, "Space", "draw", k_draw },
+    { VK_RETURN, KM_CTRL, K_TYPING, "Ctrl+Enter", "draw", k_draw },
+    { VK_RETURN, 0, 0, "Enter", "keep", k_keep },
+    { 'K', 0, 0, "K", "keep", k_keep },
+    { VK_DELETE, 0, 0, "Del", "draw that one again", k_redraw },
+    { 'X', 0, 0, "X", "draw that one again", k_redraw },
+    { 'N', 0, 0, "N", "throw out, no new one (next)", k_cull },
+    { VK_ESCAPE, 0, K_TYPING, "Esc", "stop (in a text box: leave it)", k_esc },
+    { VK_LEFT, 0, 0, "Left", "choose", k_move },
+    { VK_RIGHT, 0, 0, "Right", "choose", k_move },
+    { VK_UP, 0, 0, "Up", "choose", k_move },
+    { VK_DOWN, 0, 0, "Down", "choose", k_move },
+    { VK_PRIOR, 0, 0, "PgUp", "item", k_item },
+    { VK_NEXT, 0, 0, "PgDn", "item", k_item },
+    { VK_HOME, 0, 0, "Home", "round", k_round },
+    { VK_END, 0, 0, "End", "round", k_round },
+    { VK_OEM_COMMA, 0, 0, ",", "round", k_round },
+    { VK_OEM_PERIOD, 0, 0, ".", "round", k_round },
+    { 'Z', KM_CTRL, 0, "Ctrl+Z", "undo", k_undo },
+    { 'F', KM_CTRL, 0, "Ctrl+F", "find", k_find },
+    { VK_OEM_2, 0, 0, "/", "find", k_find },
+    { 'Q', 0, 0, "Q", "queue on / off", k_queue },
+    { 'R', 0, 0, "R", "run the queue", k_run },
+    { '1', 0, 0, "1", "panels", k_tab },
+    { '2', 0, 0, "2", "panels", k_tab },
+    { '3', 0, 0, "3", "panels", k_tab },
+    { VK_LEFT, KM_CTRL, 0, "Ctrl+Left", "fold the left side", k_fold },
+    { VK_OEM_4, KM_CTRL, 0, "Ctrl+[", "fold the left side", k_fold },
+    { VK_RIGHT, KM_CTRL, 0, "Ctrl+Right", "fold the right side", k_fold },
+    { VK_OEM_6, KM_CTRL, 0, "Ctrl+]", "fold the right side", k_fold },
+    { 'O', 0, 0, "O", "the original's colours", k_colours },
+    { 'M', 0, 0, "M", "the model's colours", k_colours },
+    { 'I', 0, 0, "I", "the inbox set", k_set },
+    { 'G', 0, 0, "G", "the game's set", k_set },
+    { 'C', 0, 0, "C", "write the inbox set's CREDITS.txt", k_credits },
+    { 'V', 0, 0, "V", "the kept set (Esc closes it)", k_kept },
+    { 'B', 0, 0, "hold B", "the chosen one and the original swap", k_blink },
+    { VK_F1, 0, 0, "F1", "presets", k_preset }, { VK_F2, 0, 0, "F2", "presets", k_preset }, { VK_F3, 0, 0, "F3", "presets", k_preset },
+    { VK_F4, 0, 0, "F4", "presets", k_preset }, { VK_F5, 0, 0, "F5", "presets", k_preset }, { VK_F6, 0, 0, "F6", "presets", k_preset },
+    { VK_F7, 0, 0, "F7", "presets", k_preset }, { VK_F8, 0, 0, "F8", "presets", k_preset }, { VK_F9, 0, 0, "F9", "presets", k_preset },
+    { VK_F10, 0, 0, "F10", "presets", k_preset }, { VK_F11, 0, 0, "F11", "presets", k_preset }, { VK_F12, 0, 0, "F12", "presets", k_preset },
+};
+#define NKEYS ((int)(sizeof KEYS / sizeof KEYS[0]))
+static const KeyDef *key_find(int vk, int mods, int typing) {
+    int i;
+    for (i = 0; i < NKEYS; i++) if (KEYS[i].vk == vk && KEYS[i].mods == mods && (!typing || (KEYS[i].flags & K_TYPING))) return &KEYS[i];
+    return NULL;
+}
+static int key_mods(void) { return (GetKeyState(VK_CONTROL) < 0 ? KM_CTRL : 0) | (GetKeyState(VK_SHIFT) < 0 ? KM_SHIFT : 0); }
+/* every key the window takes comes here (pick.c's window procedure): a table entry, or the key is not taken */
+static int hotkey(int vk) {
+    const KeyDef *d = key_find(vk, key_mods(), S.typing);
+    if (ov_is_open() && d && d->fn != k_esc && d->fn != k_kept) return 1;    /* the kept-set page is read-only: only Esc and V act */
+    return d && d->fn(vk);
+}
+/* the run of entries from i on that share the words (i: its first entry); returns its length */
+static int key_run(int i) { int j = i + 1; while (j < NKEYS && !strcmp(KEYS[j].say, KEYS[i].say)) j++; return j - i; }
+/* the key list as shown: "Space / Ctrl+Enter: draw   Enter / K: keep   ..." */
+static void key_list(char *o, size_t n) {
+    int i, j, r; size_t l = 0; o[0] = 0;
+    for (i = 0; i < NKEYS && l < n; i += r) {
+        r = key_run(i);
+        if (i) l += (size_t)snprintf(o + l, n - l, "   ");
+        if (l >= n) break;
+        if (r > 4) l += (size_t)snprintf(o + l, n - l, "%s..%s", KEYS[i].name, KEYS[i + r - 1].name);
+        else for (j = 0; j < r && l < n; j++) l += (size_t)snprintf(o + l, n - l, "%s%s", j ? " / " : "", KEYS[i + j].name);
+        if (l < n) l += (size_t)snprintf(o + l, n - l, ": %s", KEYS[i].say);
+    }
+}

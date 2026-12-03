@@ -12,6 +12,11 @@ backend, pictures are read and written with [stb](https://github.com/nothings/st
 (the built-in engine, [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) on Vulkan, when built with
 it) or in ComfyUI, driven over its local HTTP API. No Python of its own, no installer.
 
+The window has a second face, drawn by [GUICy](https://github.com/Balderding/guicy) instead of Nuklear: start
+`voxup --face guicy`, or put `face = guicy` in `voxup.ini` (`--face nuklear` goes back for one start). Nuklear is the
+standard one. Both faces show the same three panels, do the same things and use the same keys; in the GUICy face
+Ctrl + and Ctrl - also make everything bigger or smaller (Ctrl 0: the standard size).
+
 ## Screenshots
 The items in these pictures are five small demo sprites made for this page (`docs/screenshots/demo-items.png`), not
 from any game. The drawings are FLUX.2 Klein 4B (distilled) and Stable Diffusion XL + Pixel Art XL, run by the built-in
@@ -131,8 +136,8 @@ Everything is one click or one key away:
 | **1** **2** **3** | the right panel: Chosen, Settings, Compare |
 | **F1** to **F12** | the presets, in the order of the bar |
 | **O** / **M** | the original's colours / the model's own |
-| **V**, or **Kept set** under the item | the kept set: every kept sprite of the set shown (the game's or the inbox) beside its original, at 1x and 2x; only to look at, **Esc** closes it. The set check frames in gold (a mark only, never a filter) a kept sprite whose outline is 2 pixels thick in places, whose lone pixels are well above the set's middle (over 1.5 x the median and 5 points), or that has colours none of the set's originals use; hover it for why |
-| hold **B** | the chosen sprite and the original swap places at the same size while held (the fastest check of pose and colour) |
+| **V**, or **Kept set** under the item | the kept set: every kept sprite of the set shown (the game's or the inbox) beside its original, at 1x and 2x; only to look at, **Esc** closes it. The set check frames in gold (a mark only, never a filter) a kept sprite whose outline is 2 pixels thick in places, whose lone pixels are well above the set's middle (over 1.5 x the median and 5 points), or that has colours none of the set's originals use; hover it for why. Not in the GUICy face yet (`--face guicy`): there V only says so |
+| hold **B** | the chosen sprite and the original swap places at the same size while held (the fastest check of pose and colour); the Nuklear face only, the GUICy face does not take B |
 | **C**, or **Write credits** under Pictures (inbox set only) | write `CREDITS.txt` in `out\inbox-set\kept`: title, author, source and licence of each kept inbox picture whose licence asks for credit (CC-BY, OGA-BY), CC0 / Public Domain listed apart; rebuilt each time, so an undone keep drops out |
 
 No key does anything while a text box or a number is being typed in (but Ctrl+Enter); **Esc** leaves the text box.
@@ -290,6 +295,9 @@ In pipeline order (`src/shrink.c`, sources in its header):
   settings into `OUTDIR\NNN-*.png`, to measure settings against each other.
 - `voxup --shrinkcheck DIR`: the pipeline with its standard settings against `--to32` on every drawing in
   `DIR\NNN\*-sSEED.png` (they must be equal).
+- `voxup --face guicy` (or `--face nuklear`): which library draws the window, for this start (it wins over voxup.ini's
+  `face =`). It may stand anywhere on the command line, with `--selftest` too: the shot is then GUICy's picture (a
+  32-bit BMP).
 - `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--inbox --inbox-dir DIR] [--credits ...] [--switch ...] [--poll-time] [--churn N] [--undos N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
   the window off screen, never shown; it can get a model, draw, set shrink settings, press Keep (into
   `work-selftest\selftest-game`) and undo it, use the Find box, throw picture N out, and press keys (Windows key
@@ -320,6 +328,9 @@ to a .cmd that puts it there). It builds `voxup.exe` beside it, drawing with Com
 - `voxup --unitcheck tests\licences.txt` checks the pure parts on their own.
 - `voxup --goldencheck MANIFEST` makes a frozen corpus again with the settings people use, and compares each sprite's
   pixel hash. `--goldenmake IN OUT` fills a manifest in.
+- `voxup --replay SETDIR ITEM [--out FILE]` makes a kept sprite again from its stored drawing with the settings Keep
+  recorded in `NNN\kept.txt`, and prints its SHA-256 and whether it equals the kept file. `--replayall SETDIR [--out DIR]`
+  does every kept item. Nothing is written without `--out`, and never into the set or a game folder.
 
 ### The built-in engine
 `build.cmd sd` builds voxup with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT) inside,
@@ -341,7 +352,7 @@ in `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CMAKE_EXE_LINKER_FLAGS`.) The engine 
 On the graphics card it shares, voxup asks a ComfyUI it started to let go of its models before drawing built-in.
 
 ## Third-party code
-`src/third_party`: Nuklear and its GDI backend, stb_image and stb_image_write, each public domain / MIT, at the commits
+`src/third_party`: Nuklear and its GDI backend, stb_image and stb_image_write, each public domain / MIT, and GUICy (MIT), at the commits
 in `src/third_party/VERSIONS.txt`. stable-diffusion.cpp and its ggml (MIT) are linked in by `build.cmd sd`, not kept here. The resampling follows Pillow's and the model graphs follow ComfyUI's workflow
 templates; their notices are in [THIRD_PARTY.md](THIRD_PARTY.md). No AI model is included.
 

@@ -25,8 +25,10 @@ if not exist "%OBJDIR%" mkdir "%OBJDIR%"
 set W=-O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function -Wno-c23-extensions
 rem the third-party code, without our warnings: every build (nuklear_gdi.h carries voxup's marked patches)
 clang %CLANG_FLAGS% -O2 -w -c -o "%OBJDIR%\nk_impl.o" nk_impl.c || exit /b 1
+rem GUICy (third_party\guicy.h), the same way: the window's other face (voxup --face guicy), CPU drawing only
+clang %CLANG_FLAGS% -O2 -w -c -o "%OBJDIR%\gy_impl.o" gy_impl.c || exit /b 1
 if /i not "%1"=="sd" (
-  clang %CLANG_FLAGS% %W% -mwindows -static -o "%OUTEXE%" pick.c shrink.c upright.c vlog.c embed.c nk_ext.c "%OBJDIR%\nk_impl.o" -lwinhttp -lbcrypt -lgdi32 -luser32 -lmsimg32 -lshell32 -lole32 -lcomdlg32 -lkernel32 -lm || exit /b 1
+  clang %CLANG_FLAGS% %W% -mwindows -static -o "%OUTEXE%" pick.c shrink.c upright.c vlog.c embed.c nk_ext.c "%OBJDIR%\nk_impl.o" "%OBJDIR%\gy_impl.o" -lwinhttp -lbcrypt -lgdi32 -luser32 -lmsimg32 -lshell32 -lole32 -lcomdlg32 -lkernel32 -lm || exit /b 1
   echo built %OUTEXE%
   exit /b 0
 )
@@ -40,7 +42,7 @@ clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\vlog.o" vlog.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\upright.o" upright.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\embed.o" embed.c || exit /b 1
 clang %CLANG_FLAGS% %W% -c -o "%OBJDIR%\nk_ext.o" nk_ext.c || exit /b 1
-clang++ %CLANG_FLAGS% -O2 -mwindows -static -o "%OUTEXE%" "%OBJDIR%\pick-sd.o" "%OBJDIR%\shrink.o" "%OBJDIR%\vlog.o" "%OBJDIR%\upright.o" "%OBJDIR%\embed.o" "%OBJDIR%\nk_ext.o" "%OBJDIR%\nk_impl.o" ^
+clang++ %CLANG_FLAGS% -O2 -mwindows -static -o "%OUTEXE%" "%OBJDIR%\pick-sd.o" "%OBJDIR%\shrink.o" "%OBJDIR%\vlog.o" "%OBJDIR%\upright.o" "%OBJDIR%\embed.o" "%OBJDIR%\nk_ext.o" "%OBJDIR%\nk_impl.o" "%OBJDIR%\gy_impl.o" ^
   "%B%\libstable-diffusion.a" "%B%\ggml\src\ggml.a" "%B%\ggml\src\ggml-cpu.a" "%B%\ggml\src\ggml-vulkan\ggml-vulkan.a" "%B%\ggml\src\ggml-base.a" ^
   "%VULKAN_SDK%\Lib\vulkan-1.lib" -Wl,--delayload=vulkan-1.dll -ldelayimp -lpthread -lwinspool -lshell32 -lole32 -loleaut32 -luuid -lcomdlg32 -ladvapi32 ^
   -lwinhttp -lbcrypt -lgdi32 -luser32 -lmsimg32 -lshell32 -lole32 -lcomdlg32 -lkernel32 -lm || exit /b 1
