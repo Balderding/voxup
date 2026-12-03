@@ -11,6 +11,8 @@
      voxup --models                the model list: which are ready, what each still needs
      voxup --replay SETDIR ITEM [--out FILE]   a kept sprite made again from its drawing and Keep's recipe: its SHA-256,
                                    equal to the kept file or not (--replayall SETDIR [--out DIR]: every kept item)
+     voxup --face guicy            the window drawn by GUICy instead of Nuklear (also voxup.ini face = guicy; --face nuklear:
+                                   the standard one). Works with --selftest too: the shot is then GUICy's picture
 
    The models are data: models\models.txt + one ComfyUI API graph each (written after ComfyUI's own workflow
    templates). A missing model is downloaded from its links into ComfyUI's models folder when Get is pressed.
@@ -39,6 +41,7 @@
 #include "third_party/nuklear.h"
 #include "third_party/nuklear_gdi.h"
 #include "nk_ext.h"
+#include "third_party/guicy.h"     /* GUICy: the window's second face (pick\gy_face.c); its code is compiled in gy_impl.c */
 #include "third_party/stb_image.h"
 #include "third_party/stb_image_write.h"
 #include "vlog.h"
@@ -55,6 +58,11 @@
 
 HDC nk_gdi_memdc(void);
 HBITMAP nk_gdi_membitmap(void);
+/* the window's face: 0 Nuklear (the standard one), 1 GUICy (voxup --face guicy, or voxup.ini face = guicy). Everything
+   but the drawing and the layout is shared; the GUICy face is pick\gy_face.c, gy_settings.c and gy_frame.c */
+static int FACE;
+static int GYF_WAKE;                        /* the GUICy face: voxup has news to show (a status line): draw a frame */
+static void gyf_forget(HBITMAP b);          /* the GUICy face: a new bitmap, so no older picture is shown for its handle */
 
 /* ---------------------------------------------------------------- where things are */
 /* every folder comes from voxup.ini beside the exe (voxup.ini.example says what each one is) */
@@ -252,9 +260,10 @@ static int DPI_REDO;      /* set by WM_DPICHANGED, taken by the window's loop */
 
 static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_DESTROY) { S.wp.length = sizeof S.wp; S.have_wp = GetWindowPlacement(w, &S.wp) != 0; PostQuitMessage(0); return 0; }
-    if (m == WM_APP) return 0;
-    if (m == WM_SETCURSOR && LOWORD(lp) == HTCLIENT && (S.cur_we || S.drag)) { SetCursor(LoadCursor(NULL, IDC_SIZEWE)); return TRUE; }   /* over a divider */
-    if (m == WM_DPICHANGED) {     /* moved to a monitor of another scale (B9) */
+    if (m == WM_APP) { GYF_WAKE = 1; return 0; }
+    if (m == WM_SETCURSOR && !FACE && LOWORD(lp) == HTCLIENT && (S.cur_we || S.drag)) { SetCursor(LoadCursor(NULL, IDC_SIZEWE)); return TRUE; }   /* over a divider */
+    if (m == WM_TIMER && FACE && wp == 8) { if (S.busy || S.dl_busy || S.rs_busy) GYF_WAKE = 1; return 0; }   /* the GUICy face: a drawing's progress */
+    if (m == WM_DPICHANGED && !FACE) {     /* moved to a monitor of another scale (B9) */
         RECT *r = (RECT *)lp; S.ui = HIWORD(wp) / 96.0f; nk_gdi_set_scale(S.ui); DPI_REDO = 1;
         vlog(VLOG_INFO, "dpi", "the window's scale: %.2f (%u DPI)", S.ui, (unsigned)HIWORD(wp));
         SetWindowPos(w, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0;
@@ -271,6 +280,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 #endif
     }
     if (m == WM_KEYDOWN && wp == VK_RETURN && GetKeyState(VK_CONTROL) < 0) { if (!S.busy) start_round(); return 0; }   /* Ctrl+Enter: draw, even while typing */
+    if (FACE) return gy_event(w, m, (uintptr_t)wp, (intptr_t)lp) ? 0 : DefWindowProcW(w, m, wp, lp);   /* the GUICy face: its input and painting; the keys come back in gyf_keys */
     if (m == WM_KEYDOWN && wp == VK_ESCAPE && S.typing) { S.unfocus = 1; return 0; }                 /* Esc: out of the text box */
     if (m == WM_KEYDOWN && !S.typing && hotkey((int)wp)) return 0;
     if (m == WM_SYSKEYDOWN && wp == VK_F10 && !S.typing && hotkey(VK_F10)) return 0;   /* F10 comes as a system key */
@@ -463,6 +473,9 @@ static float dpi_of(HWND w) {
     typedef UINT (WINAPI *GetDpi)(HWND); HMODULE u = GetModuleHandleA("user32.dll"); GetDpi f = u ? (GetDpi)(void *)GetProcAddress(u, "GetDpiForWindow") : NULL;
     UINT d = f && w ? f(w) : 96; return d ? d / 96.0f : 1.0f;
 }
+#include "pick/gy_face.c"
+#include "pick/gy_settings.c"
+#include "pick/gy_frame.c"
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
@@ -599,7 +612,8 @@ static int gui(int argc, char **argv) {
         snprintf(g0, sizeof g0, "%s\\selftest-game\\data", WORK); snprintf(g1, sizeof g1, "%s\\selftest-game\\dist", WORK);
         GAMEDIRS[0] = g0; GAMEDIRS[1] = g1; N_GAME = 2; snprintf(GAMETAG[0], 16, "data"); snprintf(GAMETAG[1], 16, "dist");
     }
-    if (test_contrast) contrast_report(ctx);
+    if (FACE) gyf_open(shot != NULL);
+    if (test_contrast) { if (FACE) gyf_contrast(); else contrast_report(ctx); }
     if (test_fold) { int a = 0, b2 = 0; sscanf(test_fold, "%d,%d", &a, &b2); S.fold[0] = a == 1; S.fold[1] = b2 == 1; }
     if (!S.empty) choose(S.pos);
     if (shot) {   /* a self-test never reads, marks or takes the real inbox: --inbox-dir DIR, else a sandbox in its work folder */
@@ -654,12 +668,13 @@ static int gui(int argc, char **argv) {
         GetClientRect(S.wnd, &rc);
         if (shot) { rc.right = W; rc.bottom = H; }
         else { rc.right = (LONG)(rc.right / S.ui); rc.bottom = (LONG)(rc.bottom / S.ui); }     /* logical pixels (B9) */
-        if (S.empty) empty_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
+        if (FACE) gyf_frame(shot != NULL);
+        else if (S.empty) empty_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         else gui_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         opt_check();      /* a changed setting: a new generation, the shown round made again in the background */
         if (!S.empty) queue_tick();
-        if (!shot) { static int tm; if (nk_ext_tip_waiting() && !tm) { SetTimer(S.wnd, 7, 100, NULL); tm = 1; } else if (!nk_ext_tip_waiting() && tm) { KillTimer(S.wnd, 7); tm = 0; } }
-        nk_gdi_render(nk_rgb(30, 32, 38));
+        if (!shot && !FACE) { static int tm; if (nk_ext_tip_waiting() && !tm) { SetTimer(S.wnd, 7, 100, NULL); tm = 1; } else if (!nk_ext_tip_waiting() && tm) { KillTimer(S.wnd, 7); tm = 0; } }
+        if (!FACE) nk_gdi_render(nk_rgb(30, 32, 38));
         frames++;
         if (shot && test_quit_loading && SD_LOADING) { vlog(VLOG_INFO, "selftest", "closing while a model loads"); break; }
         if (shot && test_cull && S.busy && S.nr && S.drawing_round == S.cur) {   /* N while the round still draws */
@@ -700,10 +715,11 @@ static int gui(int argc, char **argv) {
                 snprintf(g0, sizeof g0, "%s\\selftest-game\\data", WORK); snprintf(g1, sizeof g1, "%s\\selftest-game\\dist", WORK);
                 GAMEDIRS[0] = g0; GAMEDIRS[1] = g1; N_GAME = 2; snprintf(GAMETAG[0], 16, "data"); snprintf(GAMETAG[1], 16, "dist"); if (test_indexed) S.keep_indexed = 1; keep(); test_keep--; continue;
             }
-            if (frames > 6 && S.empty) { save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (the empty start)", shot); break; }
+            if (frames > 6 && S.empty) { if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (the empty start)", shot); break; }
             if (frames > 6) { char dsc[4096]; size_t dl; unwrap(S.descbuf, dsc, sizeof dsc); dl = strlen(dsc);
                 vlog(VLOG_INFO, "selftest", "text boxes: Find \"%s\", What it is \"%.40s ... %s\"", S.find, dsc, dl > 40 ? dsc + dl - 40 : "");
-                save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (%d x %d, panels %d | grid %d columns | %d%s%s)", shot, W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
+                if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui));
+                vlog(VLOG_INFO, "selftest", "wrote %s (%s%d x %d, panels %d | grid %d columns | %d%s%s)", shot, FACE ? "GUICy face, " : "", W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
         }
     }
     settings(1);      /* first: saved even when the end below is cut short (review 4, P3-3) */
@@ -717,11 +733,19 @@ static int gui(int argc, char **argv) {
         vlog(VLOG_WARN, "engine", "a model was still loading at the end: voxup ended without waiting (settings were saved)");
         vlog_close(); TerminateProcess(GetCurrentProcess(), 0);
     }
+    if (FACE && GYF_ON) { KillTimer(S.wnd, 8); gy_shutdown(); }
     nk_gdifont_del(font); ReleaseDC(S.wnd, dc);
     if (shot) DestroyWindow(S.wnd);
     return 0;
 }
 
+/* the window's face by name: guicy (or gy), nuklear (or nk); another word leaves it as it was, and says so */
+static int face_of(const char *v, int was) {
+    if (!_stricmp(v, "guicy") || !_stricmp(v, "gy")) return 1;
+    if (!_stricmp(v, "nuklear") || !_stricmp(v, "nk")) return 0;
+    vlog(VLOG_WARN, "pick", "face: \"%s\" is not a face (guicy or nuklear): kept %s", v, was ? "guicy" : "nuklear");
+    return was;
+}
 /* voxup.ini beside the exe: "key = value" lines, # comments (voxup.ini.example has them all) */
 static void read_ini(const char *exe, int selftest) {
     char p[MAX_PATH], *t, *l; int i;
@@ -744,6 +768,7 @@ static void read_ini(const char *exe, int selftest) {
         else if (!strcmp(k, "model_files")) snprintf(P_SHARED, MAX_PATH, "%s", v);
         else if (!strcmp(k, "game") && N_GAME < 4) { snprintf(P_GAME[N_GAME], MAX_PATH, "%s", v); GAMEDIRS[N_GAME] = P_GAME[N_GAME]; snprintf(GAMETAG[N_GAME], 16, "game%d", N_GAME + 1); N_GAME++; }
         else if (!strcmp(k, "palette")) snprintf(P_PALETTE, MAX_PATH, "%s", v);
+        else if (!strcmp(k, "face")) FACE = face_of(v, FACE);
         else if (!strcmp(k, "licence_ok")) snprintf(LIC_OK, sizeof LIC_OK, "%s", v);
         else if (!strcmp(k, "game_max")) GAME_MAX = atoi(v) > 0 ? atoi(v) : 32;
         else if (!strcmp(k, "work")) snprintf(WORK, MAX_PATH, selftest ? "%s-selftest" : "%s", v);
@@ -770,6 +795,11 @@ int main(int argc, char **argv) {
     if (argc == 1 || !strcmp(argv[1], "--selftest")) ini_first();     /* the window's first start: voxup.ini made */
     read_ini(exe, argc > 1 && !strcmp(argv[1], "--selftest"));
     if (!P_SHARED[0]) snprintf(P_SHARED, MAX_PATH, "%s\\model-files", exe);      /* Get's folder: beside the exe unless set */
+    {   /* --face NAME, anywhere on the command line: taken out, so "voxup --face guicy" alone opens the window. It wins over voxup.ini */
+        int i, j; const char *f = NULL;
+        for (i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--face")) { f = argv[i + 1]; for (j = i; j + 2 < argc; j++) argv[j] = argv[j + 2]; argc -= 2; i--; }
+        if (f) FACE = face_of(f, FACE);
+    }
     if (argc > 1 && strcmp(argv[1], "--selftest")) {
         /* the command line: a window program has no console unless its parent's is borrowed */
         if (GetStdHandle(STD_ERROR_HANDLE) == NULL || GetStdHandle(STD_ERROR_HANDLE) == INVALID_HANDLE_VALUE) {

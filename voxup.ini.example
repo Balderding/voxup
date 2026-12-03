@@ -25,6 +25,9 @@ port = 8189
 # where Keep writes NNN.png (may repeat, up to 4); the biggest picture the game takes
 game = C:\path\to\game\sprites
 game_max = 32
+# optional: which library draws the window: nuklear (the standard one) or guicy (the same window drawn by GUICy;
+# also "voxup --face guicy" for one start)
+# face = guicy
 # optional: where rounds, keeps and logs go (default out\pick beside the exe); a model list of your own (default: the
 # one built into voxup.exe; a models folder beside the exe wins, file by file)
 # work = C:\path\to\voxup-work

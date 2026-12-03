@@ -12,6 +12,11 @@ backend, pictures are read and written with [stb](https://github.com/nothings/st
 (the built-in engine, [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) on Vulkan, when built with
 it) or in ComfyUI, driven over its local HTTP API. No Python of its own, no installer.
 
+The window has a second face, drawn by [GUICy](https://github.com/Balderding/guicy) instead of Nuklear: start
+`voxup --face guicy`, or put `face = guicy` in `voxup.ini` (`--face nuklear` goes back for one start). Nuklear is the
+standard one. Both faces show the same three panels, do the same things and use the same keys; in the GUICy face
+Ctrl + and Ctrl - also make everything bigger or smaller (Ctrl 0: the standard size).
+
 ## Screenshots
 The items in these pictures are five small demo sprites made for this page (`docs/screenshots/demo-items.png`), not
 from any game. The drawings are FLUX.2 Klein 4B (distilled) and Stable Diffusion XL + Pixel Art XL, run by the built-in
@@ -288,6 +293,9 @@ In pipeline order (`src/shrink.c`, sources in its header):
   settings into `OUTDIR\NNN-*.png`, to measure settings against each other.
 - `voxup --shrinkcheck DIR`: the pipeline with its standard settings against `--to32` on every drawing in
   `DIR\NNN\*-sSEED.png` (they must be equal).
+- `voxup --face guicy` (or `--face nuklear`): which library draws the window, for this start (it wins over voxup.ini's
+  `face =`). It may stand anywhere on the command line, with `--selftest` too: the shot is then GUICy's picture (a
+  32-bit BMP).
 - `voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N ...] [--seeds A,B] [--set key=value] [--tab 0|1|2] [--from tool|upright|original] [--keep ...] [--undo ...] [--find TEXT] [--redraw N] [--fake-draw MS] [--cull N] [--indexed] [--inbox --inbox-dir DIR] [--credits ...] [--switch ...] [--poll-time] [--churn N] [--undos N] [--key CODE ...] [--click X,Y[,N]] [--size WxH] [--split L,R] [--drag X1,Y1,X2,Y2] [--fold L,R] [--dpi N] [--type TEXT] [--contrast] [--pick-folder DIR] [--accept-licence] [--novulkan]`:
   the window off screen, never shown; it can get a model, draw, set shrink settings, press Keep (into
   `work-selftest\selftest-game`) and undo it, use the Find box, throw picture N out, and press keys (Windows key
@@ -342,7 +350,7 @@ in `CMAKE_C_FLAGS`, `CMAKE_CXX_FLAGS` and `CMAKE_EXE_LINKER_FLAGS`.) The engine 
 On the graphics card it shares, voxup asks a ComfyUI it started to let go of its models before drawing built-in.
 
 ## Third-party code
-`src/third_party`: Nuklear and its GDI backend, stb_image and stb_image_write, each public domain / MIT, at the commits
+`src/third_party`: Nuklear and its GDI backend, stb_image and stb_image_write, each public domain / MIT, and GUICy (MIT), at the commits
 in `src/third_party/VERSIONS.txt`. stable-diffusion.cpp and its ggml (MIT) are linked in by `build.cmd sd`, not kept here. The resampling follows Pillow's and the model graphs follow ComfyUI's workflow
 templates; their notices are in [THIRD_PARTY.md](THIRD_PARTY.md). No AI model is included.
 
