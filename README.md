@@ -136,6 +136,8 @@ Everything is one click or one key away:
 | **1** **2** **3** | the right panel: Chosen, Settings, Compare |
 | **F1** to **F12** | the presets, in the order of the bar |
 | **O** / **M** | the original's colours / the model's own |
+| **V**, or **Kept set** under the item | the kept set: every kept sprite of the set shown (the game's or the inbox) beside its original, at 1x and 2x; only to look at, **Esc** closes it. The set check frames in gold (a mark only, never a filter) a kept sprite whose outline is 2 pixels thick in places, whose lone pixels are well above the set's middle (over 1.5 x the median and 5 points), or that has colours none of the set's originals use; hover it for why. Not in the GUICy face yet (`--face guicy`): there V only says so |
+| hold **B** | the chosen sprite and the original swap places at the same size while held (the fastest check of pose and colour); the Nuklear face only, the GUICy face does not take B |
 | **C**, or **Write credits** under Pictures (inbox set only) | write `CREDITS.txt` in `out\inbox-set\kept`: title, author, source and licence of each kept inbox picture whose licence asks for credit (CC-BY, OGA-BY), CC0 / Public Domain listed apart; rebuilt each time, so an undone keep drops out |
 
 No key does anything while a text box or a number is being typed in (but Ctrl+Enter); **Esc** leaves the text box.

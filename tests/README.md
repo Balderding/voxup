@@ -53,5 +53,8 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 | licence | the inbox licence lock on 20 planted files, and a licence that arrives late |
 | sandbox | self-tests never touch the real `out\inbox` |
 | switch | undo and the queue stay in their own set (game / inbox), switching with the I / G keys; I and G pressed through the window switch the set |
+| blink | hold B: the chosen sprite and the original swap places in the right panel; two plain shots equal, the B shot differs only in the right panel |
+| overview | V: the kept-set page: 8 planted keeps all shown, nothing in the set's folder changed, V then Esc gives the window back as it was |
+| setcheck | the set check: a sandbox set of 7 keeps, one planted bad (2-pixel outline, lone pixels, a colour no original uses) is marked for all three, the six clean ones not |
 | credits | Write credits (C): three planted sidecars (CC-BY with author and address, CC0, OGA-BY) kept, `CREDITS.txt` read back (ASCII, CRLF, each once, CC0 apart); one keep undone and the file written again without it; refused while the game's set is shown |
 | replay | `--replayall`: five keeps (plain, indexed, EGA palette, an export, a fake draw) made again from their drawings equal the kept files; one item's SHA-256; `--out` inside the set refused; a changed setting, a lost drawing and an old record are each caught |

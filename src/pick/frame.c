@@ -178,8 +178,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                 else status("%03d: no upright picture %s.", S.item, S.up_note);
             }
         }
+        {   static const int TW[] = { 0, 104 }; struct nk_rect kb; nk_ext_row(ctx, 22, 2, TW);
+            if (S.keptinfo[0]) nk_label_colored(ctx, S.keptinfo, NK_TEXT_LEFT, BLUET); else nk_label_colored(ctx, "Not kept yet", NK_TEXT_LEFT, DIM);
+            kb = nk_widget_bounds(ctx); if (button(ctx, "Kept set (V)", 0, 1)) ov_open();      /* review 16 */
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, kb)) nk_ext_tooltip(ctx, "Every kept sprite of this set beside its original, at 1x and 2x (V; Esc closes)."); }
         nk_layout_row_dynamic(ctx, 20, 1);
-        if (S.keptinfo[0]) nk_label_colored(ctx, S.keptinfo, NK_TEXT_LEFT, BLUET); else nk_label_colored(ctx, "Not kept yet", NK_TEXT_LEFT, DIM);
         if (S.desc_made) S.desc_word = tilt_word(S.descbuf);      /* as the words are now (review 2, P3-4) */
         if (S.desc_made) nk_ext_wrap_label(ctx, S.desc_word ? "What it is: made from the other, still says it lies tilted" : "What it is: made from the other, check it", GOLD, S.inl);
         else nk_label_colored(ctx, "What it is (goes into the prompt)", NK_TEXT_LEFT, GOLD);
@@ -483,17 +486,26 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (button(ctx, "Keep this one (Enter)", 1, 1)) keep_next();
             preview(S.cur, S.sel);
             snprintf(lab, sizeof lab, "%s seed %u", S.m[s->model].name, s->seed); nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD);
-            snprintf(lab, sizeof lab, "As it will be in the game (%d x %d)", s->rw, s->rh); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM);
-            nk_layout_row_static(ctx, (float)(S.pv_h ? S.pv_h : 192), S.pv_w ? S.pv_w : 192, 1); if (S.pv_small) nk_image(ctx, nkimg(S.pv_small, S.pv_w, S.pv_h)); else nk_spacing(ctx, 1);
+            {   /* review 15: while B is held the original takes the sprite's place at the same size, and the sprite the
+                   original's (a blink: the fastest check of pose and colour) */
+                int bl = S.blink && S.pv_orig && S.pv_small; static int was_bl; struct nk_rect pb;
+                if (bl != was_bl) { vlog(VLOG_INFO, "blink", bl ? "B held: the original in the chosen sprite's place, the sprite in the original's" : "B let go: back in place"); was_bl = bl; }
+                if (bl) nk_label_colored(ctx, "B held: the original, at the same size", NK_TEXT_LEFT, GOLD);
+                else { snprintf(lab, sizeof lab, "As it will be in the game (%d x %d)", s->rw, s->rh); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM); }
+                nk_layout_row_static(ctx, (float)(S.pv_h ? S.pv_h : 192), S.pv_w ? S.pv_w : 192, 1); pb = nk_widget_bounds(ctx);
+                if (bl) nk_image(ctx, nkimg(S.pv_orig, S.pv_w, S.pv_h)); else if (S.pv_small) nk_image(ctx, nkimg(S.pv_small, S.pv_w, S.pv_h)); else nk_spacing(ctx, 1);
+                if (nk_input_is_mouse_hovering_rect(&ctx->input, pb)) nk_ext_tooltip(ctx, "Hold B: the original takes this place at the same size (to check pose and colours).");
+            }
             {   int was = S.show_flags;      /* 6.4: its own row, off by default; a look only, the sprite is not changed */
                 s_check(ctx, "Mark lone pixels and uneven steps", &S.show_flags);
                 if (was != S.show_flags) { S.pv_for = -1; settings(1); }
                 if (S.show_flags) { snprintf(lab, sizeof lab, S.pv_nflags ? "%d marked in gold (to look at; nothing is changed)" : "nothing to mark", S.pv_nflags);
                     nk_layout_row_dynamic(ctx, 18, 1); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM); } }
             {   /* what the model was given: the original, or the upright picture */
-                int up = s->src == FROM_UP && S.pv_up;
-                nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, up ? "The upright picture it was given" : "The original", NK_TEXT_LEFT, DIM);
-                nk_layout_row_static(ctx, 192, 192, 1); if (up) nk_image(ctx, nkimg(S.pv_up, 192, 192)); else if (S.pv_orig) nk_image(ctx, nkimg(S.pv_orig, 192, 192));
+                int up = s->src == FROM_UP && S.pv_up, bl = S.blink && S.pv_orig && S.pv_small;
+                nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, bl ? "B held: the chosen sprite" : up ? "The upright picture it was given" : "The original", NK_TEXT_LEFT, bl ? GOLD : DIM);
+                nk_layout_row_static(ctx, 192, 192, 1);
+                if (bl) nk_image(ctx, nkimg(S.pv_small, S.pv_w, S.pv_h)); else if (up) nk_image(ctx, nkimg(S.pv_up, 192, 192)); else if (S.pv_orig) nk_image(ctx, nkimg(S.pv_orig, 192, 192));
             }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The model's drawing", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_draw) nk_image(ctx, nkimg(S.pv_draw, 192, 192));

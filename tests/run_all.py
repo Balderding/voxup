@@ -281,7 +281,7 @@ def t_keys():
     line = ([l.split("key list: ", 1)[1] for l in log.splitlines() if "[selftest] key list: " in l] or [""])[-1]
     want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
             "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
-            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "F1..F12: presets")
+            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "V: the kept set", "hold B: the chosen one and the original swap", "F1..F12: presets")
     missing = [w for w in want if w not in line]
     q = os.path.join(T, "pick-selftest", "queue.txt")
     queued = os.path.exists(q) and "4" in open(q).read().split()
@@ -436,6 +436,99 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
+def bmp_px(p):
+    from PIL import Image
+    import numpy as np
+    return np.asarray(Image.open(p).convert("RGB")).astype(int)
+
+
+def t_blink():
+    """hold B (review 15): with B down the chosen sprite and the original swap places in the right panel; let go, back.
+    Two plain shots are equal (the picture is steady), the B shot differs from them, and only inside the right panel"""
+    T = seeded("blink"); shot = os.path.join(T, "shot.bmp"); px = []
+    for i, extra in enumerate(([], [], ["--key", "66"])):
+        log = run(T, ["4"] + extra); px.append(bmp_px(shot)); shutil.copy(shot, os.path.join(T, "blink-%d.bmp" % i))
+    diff = (px[2] != px[0]).any(2); cols = diff.any(0).nonzero()[0]
+    steady = (px[0] == px[1]).all()
+    right = cols.size > 0 and cols.min() > px[0].shape[1] - 360      # the right panel (330 wide by default)
+    report("hold B: the chosen sprite and the original swap (right panel only)", bool(steady and right and "B held: the original in the chosen" in log),
+           "steady %s, %d columns differ from x=%s" % (steady, cols.size, cols.min() if cols.size else "-"))
+
+
+def plant_kept(T, sprites):
+    """a kept set in the test folder only: {item: RGBA array} -> selftest-game\\data\\NNN.png + NNN\\kept.txt"""
+    from PIL import Image
+    g = os.path.join(T, "pick-selftest", "selftest-game", "data"); os.makedirs(g, exist_ok=True)
+    for it, a in sprites.items():
+        Image.fromarray(a, "RGBA").save(os.path.join(g, "%03d.png" % it))
+        d = os.path.join(T, "pick-selftest", "%03d" % it); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "kept.txt"), "w").write("planted by run_all")
+
+
+def orig(it):
+    from PIL import Image
+    import numpy as np
+    return np.asarray(Image.open(os.path.join(A.sprites, "%03d.png" % it)).convert("RGBA"))
+
+
+def made_sprite(it, ring, noise):
+    """a 32 x 32 kept sprite for item it: a disc in its original's two commonest colours with a black outline ring
+    pixels thick; noise: that many lone pixels in a colour none of the originals use"""
+    import numpy as np
+    o = orig(it); op = o[..., 3] >= 128; cols = {}
+    for px in o[op][:, :3]:
+        t = tuple(int(v) for v in px)
+        if t != (0, 0, 0): cols[t] = cols.get(t, 0) + 1
+    c = sorted(cols, key=lambda k: -cols[k])[:2]
+    y, x = np.mgrid[0:32, 0:32]; r = np.hypot(x - 15.5, y - 15.5)
+    a = np.zeros((32, 32, 4), np.uint8)
+    a[r < 13] = c[0] + (255,); a[(r < 13) & (y > 15)] = c[1] + (255,)
+    inside = r < 13
+    for _ in range(ring):          # the outline: the shape's edge ring (a clear 4-neighbour), ring times inwards
+        p = np.pad(inside, 1); edge = inside & ~(p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:])
+        a[edge] = (0, 0, 0, 255); inside = inside & ~edge
+    if noise:
+        pal = set()
+        for f in os.listdir(A.sprites):
+            if f.endswith(".png"):
+                q = orig(int(f[:3])) if f[:3].isdigit() else None
+                if q is not None and q.shape[:2] == (16, 16): pal |= {tuple(int(v) for v in p) for p in q[q[..., 3] >= 128][:, :3]}
+        odd = next((v, 7, 200) for v in range(1, 255) if (v, 7, 200) not in pal)
+        n = 0
+        for yy in range(6, 26, 3):
+            for xx in range(6, 26, 3):
+                if inside[yy, xx] and n < noise: a[yy, xx] = odd + (255,); n += 1
+    return a
+
+
+def t_setcheck():
+    """the set check (review 17): a sandbox set of 7 kept sprites; six keep the set's rules (one-pixel outline, no lone
+    pixels, the originals' colours), one planted bad (2-pixel outline, lone pixels in a colour no original uses). The bad
+    one must be marked for all three reasons, the clean ones not at all; the page's picture is kept as setcheck.bmp"""
+    T = folder("setcheck"); clean = [1, 2, 3, 5, 6, 7]; bad = 4
+    kept = {it: made_sprite(it, 1, 0) for it in clean}; kept[bad] = made_sprite(bad, 2, 30)
+    plant_kept(T, kept)
+    log = run(T, ["4", "--key", "86"]); shutil.copy(os.path.join(T, "shot.bmp"), os.path.join(T, "setcheck.bmp"))
+    marks = [l.split("[setcheck] ")[1] for l in log.splitlines() if "[setcheck] " in l and " marked:" in l]
+    want = [m for m in marks if m.startswith("%03d marked: thick lone colours " % bad)]
+    ok = len(marks) == 1 and len(want) == 1 and "[setcheck] 7 kept, 1 marked" in log
+    report("set check: the planted bad sprite marked (outline, lone, colours), the clean ones not", ok, "; ".join(marks)[:200] or "nothing marked")
+
+
+def t_overview():
+    """the kept-set page (review 16, V): 8 planted keeps (the originals doubled) all shown; the page's picture differs
+    from the window's; the set folder is not changed by it; V then Esc gives the window back as it was"""
+    T = folder("overview"); items = list(range(1, 9))
+    plant_kept(T, {it: orig(it).repeat(2, 0).repeat(2, 1) for it in items})
+    shot = os.path.join(T, "shot.bmp"); run(T, ["4"]); run(T, ["4"]); plain = bmp_px(shot)     # the second: the first start writes pick.ini
+    before = tree(os.path.join(T, "pick-selftest"), skip=(".log", ".ini", ".bmp"))
+    log = run(T, ["4", "--key", "86"]); page = bmp_px(shot); shutil.copy(shot, os.path.join(T, "overview.bmp"))
+    after = tree(os.path.join(T, "pick-selftest"), skip=(".log", ".ini", ".bmp"))
+    run(T, ["4", "--key", "86", "--key", "27"]); shut = bmp_px(shot)          # V, then Esc: the window as before
+    ok = "the game's set: 8 kept shown, 0 without a picture" in log and (plain != page).any() and before == after and (shut == plain).all()
+    report("V: the kept-set page shows every kept sprite, changes nothing, Esc shuts it", bool(ok), "log %s" % ("ok" if "8 kept shown" in log else "MISSING the line"))
+
+
 def t_replay():
     """item 19: kept sprites made again from their drawings and Keep's recipe. A sandbox copy of a few items' last
     rounds from --pick (read only), kept through the hidden keep self-test with different settings, then --replayall"""
@@ -523,7 +616,7 @@ def t_gyface():
     report("voxup.ini face = guicy chooses it; --face nuklear on the command line wins", "(GUICy face," in log and "GUICy" not in log2 and "wrote" in log2)
 
 
-CHECKS = {"keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay}

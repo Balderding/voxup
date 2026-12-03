@@ -149,7 +149,7 @@ static void uncull(void) {
    with a score each: shape (how much of the sprite and the original's box at this size cover each other), colour
    (the mean distance of each pixel from the original's nearest colour), lone (pixels of a colour no neighbour has) */
 /* ref: the shape to match (the original 16 x 16, or the upright picture 32 x 32 for a drawing made from it) */
-static void score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
+static int score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
     int x, y, both = 0, any = 0, lone = 0, cnt = 0, i, np = 0; double cerr = 0; unsigned char pal[256][3];
     for (i = 0; i < 256; i++) if (S.orig[i * 4 + 3] >= 128 && np < 256) { pal[np][0] = S.orig[i * 4]; pal[np][1] = S.orig[i * 4 + 1]; pal[np][2] = S.orig[i * 4 + 2]; np++; }
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
@@ -166,6 +166,7 @@ static void score_sprite(const unsigned char *spr, int W, int H, const unsigned 
         int col = cnt ? (int)(cerr / cnt + 0.5) : 0, lp = cnt ? (lone * 100 + cnt / 2) / cnt : 0, fit = any ? both * 100 / any : 0;
         if (col) snprintf(o, (size_t)n, "fit %d%%  col %d  lone %d%%", fit, col, lp);
         else snprintf(o, (size_t)n, "fit %d%%  lone %d%%", fit, lp);
+        return lp;        /* lone per 100 pixels: the set check uses it too (review 17) */
     }
 }
 static void compare_make(Shot *s) {
@@ -230,8 +231,10 @@ static int k_keep(int vk) { (void)vk; keep_next(); return 1; }
 static int k_redraw(int vk) { (void)vk; redraw_one(S.sel); return 1; }
 static int k_cull(int vk) { (void)vk; cull_one(S.sel); return 1; }
 static int k_undo(int vk) { (void)vk; if (!S.busy) undo_any(); else if (S.nundo || S.nsundo || S.ncull) status("Undo after the round is drawn, or Esc to stop it first."); return 1; }
+static int ov_is_open(void); static void ov_open(void); static void ov_close(void);   /* pick/overview.c */
 static int k_esc(int vk) {
     (void)vk;
+    if (ov_is_open()) { ov_close(); return 1; }     /* the kept-set page shut (review 16) */
     if (S.typing) { S.unfocus = 1; return 1; }      /* out of the text box */
     if (S.busy && !S.stop) { InterlockedExchange(&S.stop, 1); status("Stopping after this picture...");
 #if SD_BUILT
@@ -253,6 +256,16 @@ static int k_colours(int vk) { S.opt.colours = vk == 'O' ? C_ORIGINAL : C_OWN; r
 static int k_credits(int vk) { (void)vk; write_credits(); return 1; }
 static void pictures_set(int on);     /* pick/inbox.c: the Pictures switch */
 static int k_set(int vk) { pictures_set(vk == 'I'); return 1; }
+/* review 16: the kept-set page (V; V again or Esc shuts it). The GUICy face does not draw it yet: there V says so */
+static int k_kept(int vk) {
+    (void)vk;
+    if (ov_is_open()) { ov_close(); return 1; }
+    if (FACE) { status("The kept-set page (V) is not in the GUICy face yet: start voxup without --face guicy to see it."); return 1; }
+    ov_open(); return 1;
+}
+/* review 15: B held swaps the chosen sprite and the original; the window procedure's WM_KEYUP (or a lost focus) ends
+   it. The GUICy face does not draw the swap: there B is not taken */
+static int k_blink(int vk) { (void)vk; if (FACE) return 0; S.blink = 1; return 1; }
 static int k_preset(int vk) {
     int p = vk - VK_F1;
     if (p < 0 || p >= S.np || S.phid[p]) return 0;   /* no such preset: the key is not taken */
@@ -294,6 +307,8 @@ static const KeyDef KEYS[] = {
     { 'I', 0, 0, "I", "the inbox set", k_set },
     { 'G', 0, 0, "G", "the game's set", k_set },
     { 'C', 0, 0, "C", "write the inbox set's CREDITS.txt", k_credits },
+    { 'V', 0, 0, "V", "the kept set (Esc closes it)", k_kept },
+    { 'B', 0, 0, "hold B", "the chosen one and the original swap", k_blink },
     { VK_F1, 0, 0, "F1", "presets", k_preset }, { VK_F2, 0, 0, "F2", "presets", k_preset }, { VK_F3, 0, 0, "F3", "presets", k_preset },
     { VK_F4, 0, 0, "F4", "presets", k_preset }, { VK_F5, 0, 0, "F5", "presets", k_preset }, { VK_F6, 0, 0, "F6", "presets", k_preset },
     { VK_F7, 0, 0, "F7", "presets", k_preset }, { VK_F8, 0, 0, "F8", "presets", k_preset }, { VK_F9, 0, 0, "F9", "presets", k_preset },
@@ -307,7 +322,11 @@ static const KeyDef *key_find(int vk, int mods, int typing) {
 }
 static int key_mods(void) { return (GetKeyState(VK_CONTROL) < 0 ? KM_CTRL : 0) | (GetKeyState(VK_SHIFT) < 0 ? KM_SHIFT : 0); }
 /* every key the window takes comes here (pick.c's window procedure): a table entry, or the key is not taken */
-static int hotkey(int vk) { const KeyDef *d = key_find(vk, key_mods(), S.typing); return d && d->fn(vk); }
+static int hotkey(int vk) {
+    const KeyDef *d = key_find(vk, key_mods(), S.typing);
+    if (ov_is_open() && d && d->fn != k_esc && d->fn != k_kept) return 1;    /* the kept-set page is read-only: only Esc and V act */
+    return d && d->fn(vk);
+}
 /* the run of entries from i on that share the words (i: its first entry); returns its length */
 static int key_run(int i) { int j = i + 1; while (j < NKEYS && !strcmp(KEYS[j].say, KEYS[i].say)) j++; return j - i; }
 /* the key list as shown: "Space / Ctrl+Enter: draw   Enter / K: keep   ..." */

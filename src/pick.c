@@ -199,6 +199,7 @@ static struct {
     HBITMAP bm_orig, bm_tool, bm_up, pv_up, pv_draw, pv_small, pv_orig; int pv_for, pv_w, pv_h; LONG pv_gen;
     int show_flags, pv_nflags;                  /* 6.4: mark lone pixels and uneven steps on the chosen sprite; how many */
     int keep_indexed;                           /* A2: Keep writes an indexed PNG (pick.ini keep_indexed=1; off by default) */
+    int blink;                                  /* B held: the chosen sprite and the original swap places (review 15) */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
     struct UndoE { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; int set; } undo[64], sundo[64]; int nundo, nsundo;   /* keeps; setting changes (review 12-02: own stack) */
@@ -258,6 +259,7 @@ static void shotpath(int item, const Shot *s, int small, char *o, int n) {
 #include "pick/settings_ui.c"
 #include "pick/inbox.c"
 #include "pick/frame.c"
+#include "pick/overview.c"
 static void remake_pics(void) {
     int i, j, tool = S.bm_tool != NULL;
     if (S.empty) return;
@@ -270,6 +272,7 @@ static void remake_pics(void) {
     for (i = 0; i < S.nr; i++) for (j = 0; j < S.r[i].n; j++) S.r[i].s[j].bmgen = S.r[i].s[j].gen - 1;
     LeaveCriticalSection(&S.cs);
     S.cmp_for = -1; S.pv_for = -1;
+    if (OV.open) ov_build();       /* the kept-set page's pictures at the new scale too */
     vlog(VLOG_INFO, "dpi", "pictures made again at scale %.2f", S.ui);
 }
 static int DPI_REDO;      /* set by WM_DPICHANGED, taken by the window's loop */
@@ -295,6 +298,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);     /* not a 10 s wait for the picture (review A16) */
 #endif
     }
+    if ((m == WM_KEYUP && wp == 'B') || m == WM_KILLFOCUS) S.blink = 0;      /* B let go (or the window left): back in place (both faces) */
     if (m == WM_KEYDOWN && wp == VK_RETURN && GetKeyState(VK_CONTROL) < 0 && FACE) { if (!S.busy) start_round(); return 0; }   /* GUICy face: Ctrl+Enter draws, even while typing */
     if (FACE) return gy_event(w, m, (uintptr_t)wp, (intptr_t)lp) ? 0 : DefWindowProcW(w, m, wp, lp);   /* the GUICy face: its input and painting; the keys come back in gyf_keys */
     /* every key through the one key table (pick/actions.c): Ctrl+Enter and Esc also while typing; F10 comes as a system key */
@@ -687,6 +691,7 @@ static int gui(int argc, char **argv) {
         else { rc.right = (LONG)(rc.right / S.ui); rc.bottom = (LONG)(rc.bottom / S.ui); }     /* logical pixels (B9) */
         if (FACE) gyf_frame(shot != NULL);
         else if (S.empty) empty_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
+        else if (OV.open) overview_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         else gui_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         opt_check();      /* a changed setting: a new generation, the shown round made again in the background */
         if (!S.empty) queue_tick();
