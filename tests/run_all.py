@@ -13,7 +13,8 @@
 #   --model        a model id that is ready there (its files present); only its name is used, nothing is drawn
 #   --base-exe     an earlier voxup.exe: Keep must write byte-identical files to it (with the new options off)
 #   --pick         a work folder with drawings: --shrinkcheck on it (read only)
-#   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus beside it
+#   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus beside it;
+#                  --shrinkrace runs its lines on 3 threads at once against one after another
 #   --llvm-env     a .cmd that puts clang on the PATH (build.cmd's LLVM_ENV): build.cmd without sd is compiled too
 #   --pngcheck     tests\pngcheck.c built against uwr's png.c: the indexed keep decoded by the game's own reader
 # Exit code 0 when every check passed; each check prints PASS / FAIL / SKIP lines.
@@ -321,6 +322,14 @@ def t_golden():
     report("--goldencheck (the start set, every preset, outline 5, EGA ...)", r.returncode == 0 and last.endswith(" 0 differ") and not last.startswith("0 "), last)
 
 
+def t_race():
+    # the golden lines (and each palette line with three other palettes) shrunk on 3 threads at once = one after another
+    if not A.golden: return report("--shrinkrace", None, "no --golden")
+    r = subprocess.run([A.exe, "--shrinkrace", A.golden], capture_output=True, text=True, creationflags=HIDDEN)
+    last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    report("--shrinkrace (shrinks on 3 threads at once = one after another: pixels, palette, grid)", r.returncode == 0 and last.endswith(" 0 differ") and not last.startswith("0 "), last)
+
+
 def t_plain_build():
     """build.cmd without sd (voxup drawing with ComfyUI only) must still compile, with no warning (review 12-02)"""
     if not A.llvm_env: return report("build.cmd without sd compiles", None, "no --llvm-env")
@@ -391,7 +400,7 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
-CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 

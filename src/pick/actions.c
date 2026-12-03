@@ -182,7 +182,7 @@ static void compare_make(Shot *s) {
     for (i = 0; i < S.np && i < 16; i++) {
         ShrinkOpt o = S.opt; preset_apply_to(&o, i); shrink_size(&o, 16, 16, &W, &H);
         outline_for(&o, s->src);
-        { int fw, fh; const unsigned char *fp = fit_for(s->src, &o, &fw, &fh); if (!shrink(d, dw, dh, fp, fw, fh, &o, out)) continue; }
+        { int fw, fh; const unsigned char *fp = fit_for(s->src, &o, &fw, &fh); ShrinkCtx cx; job_ctx(&cx); if (!shrink(&cx, d, dw, dh, fp, fw, fh, &o, out)) continue; }
         z = 96 / (W > H ? W : H); if (z < 1) z = 1;
         S.cmp_bm[i] = mkbmp(out, W, H, z, 0); S.cmp_w[i] = W * z; S.cmp_h[i] = H * z;
         S.cmp_bm1[i] = mkbmp(out, W, H, 1, 0); S.cmp_w1[i] = W; S.cmp_h1[i] = H;     /* as small as in the game */

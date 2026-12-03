@@ -141,7 +141,7 @@ static void choose(int pos) {
             if (w == 32 && h == 32) {
                 while (S.nr <= rd) { memset(&S.r[S.nr], 0, sizeof S.r[0]); S.nr++; }
                 /* the standard sprite stands in until the settings' one is made (it is that one with the standard settings) */
-                if (S.r[rd].n < MAXSHOT) { s.st = ST_DONE; S.r[rd].s[S.r[rd].n] = s; set_res(&S.r[rd].s[S.r[rd].n], d, 32, 32, -1); S.r[rd].n++; }
+                if (S.r[rd].n < MAXSHOT) { s.st = ST_DONE; S.r[rd].s[S.r[rd].n] = s; set_res(&S.r[rd].s[S.r[rd].n], d, 32, 32, -1, NULL); S.r[rd].n++; }
             }
             stbi_image_free(d);
         }

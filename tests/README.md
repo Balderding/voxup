@@ -37,6 +37,7 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 | plain | (with `--llvm-env ENV.cmd`) `build.cmd` without `sd`, the ComfyUI-only build, compiles with no warning |
 | unit | `voxup --unitcheck tests\licences.txt` checks five things (below) |
 | golden | `voxup --goldencheck MANIFEST` (with `--golden`): a frozen corpus through the start set, every preset, outline 5, the EGA palette and more, against the sprites' pixel hashes as made once |
+| race | `voxup --shrinkrace MANIFEST` (with `--golden`): the same lines shrunk on 3 threads at once give the same sprites and grids as one after another |
 | poll | the inbox's 2 s poll stays under 1 ms with 500 entries (imported.txt cached) |
 | half | a half-copied picture or licence waits and is taken once complete; an old broken one is refused |
 | shrinkcheck | the standard pipeline is unchanged |

@@ -124,7 +124,7 @@ static void finish_shot(int item, int round, Shot *s, const void *pngb, size_t p
     { static unsigned char std32[32 * 32 * 4];
     if (!d || dw < 16 || dh < 16 || !to32(d, dw, dh, fitpic(s->src), 16, 16, std32, 1)) { snprintf(s->err, sizeof s->err, "nothing to cut out of the picture"); if (d) stbi_image_free(d); s->st = ST_FAIL; return; }
     s->drw = d; s->dw = dw; s->dh = dh;
-    { ShrinkOpt o; LONG gen; EnterCriticalSection(&S.cs); o = S.opt; gen = S.optgen; LeaveCriticalSection(&S.cs); set_res(s, std32, 32, 32, -1); reshape_one(item, s, &o, gen); }
+    { ShrinkOpt o; LONG gen; EnterCriticalSection(&S.cs); o = S.opt; gen = S.optgen; LeaveCriticalSection(&S.cs); set_res(s, std32, 32, 32, -1, NULL); reshape_one(item, s, &o, gen); }
     shotpath(item, s, 1, path, sizeof path);       /* the standard sprite, as before (rounds.txt's shots load from it) */
     if (!stbi_write_png(path, 32, 32, 4, std32, 32 * 4)) vlog(VLOG_ERR, "png", "could not write %s", path); }
     itemdir(item, path, sizeof path); strcat(path, "\\rounds.txt");
@@ -270,7 +270,7 @@ static void start_round(void) {
 static int UNDOING;
 /* a shrink setting changed: a new generation, the shown round made again (the main loop each frame; keep() too, so a
    key that changes a setting and Enter in the same batch keep the new one, review 2 P3-5) */
-static int palette_apply(const ShrinkOpt *o, int nlist, const int *list);
+static int palette_apply(const ShrinkOpt *o, int nlist, const int *list, ShrinkCtx *cx);
 static int TEST_NOMERGE;     /* self-test --churn: each setting change its own undo entry (no 700 ms merging) */
 static int undo_newest(void);   /* pick/keep.c: which undo stack holds the newest entry */
 static void opt_check(void) {
@@ -279,7 +279,8 @@ static void opt_check(void) {
         unsigned k = 5381u + (unsigned)S.opt.palid * 7919u; const char *c;
         for (c = P_PALETTE; *c; c++) k = k * 33 + (unsigned char)*c;
         if (S.opt.palid == PAL_SET) for (c = S.find; *c; c++) k = k * 31 + (unsigned char)*c;
-        if (k != pal_key) { int n; pal_key = k; stop_reshape(); n = palette_apply(&S.opt, S.nlist, S.list);
+        if (k != pal_key) { int n; ShrinkCtx pc; pal_key = k; stop_reshape(); shrink_ctx_init(&pc); n = palette_apply(&S.opt, S.nlist, S.list, &pc);
+            EnterCriticalSection(&S.cs); memcpy(S.pal, pc.pal, sizeof S.pal); S.npal = pc.npal; LeaveCriticalSection(&S.cs);   /* each job copies it (job_ctx) */
             if (!n) status("The palette has no colours yet: %s", S.opt.palid == PAL_FILE ? "choose a palette file (Settings, Colours)." : "no item fits the Find box.");
             InterlockedIncrement(&S.optgen); kick_reshape(); }
     } else pal_key = 0;

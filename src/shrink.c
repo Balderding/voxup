@@ -152,7 +152,14 @@ static float *resize_k(const float *in, int iw, int ih, int ow, int oh, KernFn f
 
 /* ---------------------------------------------------------------- colour helpers */
 static double lin_t[256];
-static void lin_init(void) { static int done; int i; if (done) return; for (i = 0; i < 256; i++) { double c = i / 255.0; lin_t[i] = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); } done = 1; }
+static void sh_lock(void); static void sh_unlock(void);
+static volatile LONG LIN_DONE;     /* the table made once, under the lock: never read half made by another thread */
+static void lin_init(void) {
+    int i; if (LIN_DONE) return;
+    sh_lock();
+    if (!LIN_DONE) { for (i = 0; i < 256; i++) { double c = i / 255.0; lin_t[i] = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); } InterlockedExchange(&LIN_DONE, 1); }
+    sh_unlock();
+}
 static double labf(double t) { return t > 0.008856 ? cbrt(t) : 7.787 * t + 16.0 / 116; }
 static void lab(double r, double g, double b, double *L) {      /* 0..255 RGB (any real) -> CIE Lab (D65) */
     double R, G, B, X, Y, Z;
@@ -340,20 +347,22 @@ static void m_cells(float *const pl[4], int cw, int ch, int w, int h, int method
    each column (across each row), and the step and offset whose lines fall on the most change win. Each cell then takes
    its commonest colour, from its middle only (the soft seams left out), and the clean cells vote into the sprite's
    pixels as Majority does. No grid clear enough (its lines less than 1.6 times the average change): Majority. */
-/* the shrinks run on three threads (the reshaper, the drawing, the window): what they share, the palette and the last
-   grid found, goes through this lock, copied whole (review 3, P3-3) */
+/* the shrinks run on three threads (the reshaper, the drawing, the window). A job's palette and grid are its own
+   (ShrinkCtx); the only thing left shared is the log's "last grid logged", so the same grid is not logged over and
+   over: that goes through this lock (review 3, P3-3) */
 static CRITICAL_SECTION SH_CS; static volatile LONG SH_INIT;
 static void sh_lock(void) {
     if (SH_INIT != 2) { if (InterlockedCompareExchange(&SH_INIT, 1, 0) == 0) { InitializeCriticalSection(&SH_CS); InterlockedExchange(&SH_INIT, 2); } else while (SH_INIT != 2) Sleep(0); }
     EnterCriticalSection(&SH_CS);
 }
 static void sh_unlock(void) { LeaveCriticalSection(&SH_CS); }
-static double G_CX, G_CY; static int G_STARS;
-void shrink_grid_info(double *cx, double *cy, int *st) { sh_lock(); if (cx) *cx = G_CX; if (cy) *cy = G_CY; if (st) *st = G_STARS; sh_unlock(); }
-static void grid_note(double cx, double cy, int st, const char *line) {     /* the last grid, as one; logged when it changes */
+void shrink_ctx_init(ShrinkCtx *cx) { memset(cx, 0, sizeof *cx); cx->grid_stars = -1; }
+void shrink_ctx_palette(ShrinkCtx *cx, const unsigned char *rgb, int n) { if (n > 256) n = 256; if (n < 0) n = 0; if (n) memcpy(cx->pal, rgb, (size_t)n * 3); cx->npal = n; }
+void shrink_grid_info(const ShrinkCtx *cx, double *gx, double *gy, int *st) { if (gx) *gx = cx->grid_cx; if (gy) *gy = cx->grid_cy; if (st) *st = cx->grid_stars; }
+static void grid_note(ShrinkCtx *cx, double gx, double gy, int st, const char *line) {     /* this job's grid; logged when it changes */
     static double lx = -1, ly = -1; static int ls = -1; int changed;
-    sh_lock(); G_CX = cx; G_CY = cy; G_STARS = st;
-    changed = fabs(cx - lx) > 0.01 || fabs(cy - ly) > 0.01 || st != ls; lx = cx; ly = cy; ls = st; sh_unlock();
+    cx->grid_cx = gx; cx->grid_cy = gy; cx->grid_stars = st;
+    sh_lock(); changed = fabs(gx - lx) > 0.01 || fabs(gy - ly) > 0.01 || st != ls; lx = gx; ly = gy; ls = st; sh_unlock();
     if (changed) vlog(VLOG_INFO, "shrink", "%s", line);
 }
 static double grid_find(const double *prof, int n, double s_max, double *best_off, double *score) {   /* returns the step (0: none), *best_off; *score: the weaker axis's */
@@ -388,7 +397,7 @@ static Span *grid_spans(int n, double step, double off, int *count) {     /* eac
     }
     *count = k; return sp;
 }
-static void m_grid(float *const pl[4], int cw, int ch, int w, int h, float *rs[4], const unsigned char *pal, int np) {
+static void m_grid(ShrinkCtx *cx, float *const pl[4], int cw, int ch, int w, int h, float *rs[4], const unsigned char *pal, int np) {
     double *px = calloc((size_t)cw, sizeof(double)), *py = calloc((size_t)ch, sizeof(double)), ox = 0, oy = 0, sx, sy, score = 0; int x, y, j; char line[300];
     for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) {
         size_t k = (size_t)y * cw + x; double d;
@@ -400,7 +409,7 @@ static void m_grid(float *const pl[4], int cw, int ch, int w, int h, float *rs[4
     free(px); free(py);
     if (sx <= 0 || sy <= 0) {            /* no grid: Majority */
         snprintf(line, sizeof line, "grid snap: no clear grid (best %.2f / %.2f times the average edge): Majority", -sx, -sy);
-        grid_note(0, 0, 0, line);
+        grid_note(cx, 0, 0, 0, line);
         m_cells(pl, cw, ch, w, h, M_MAJORITY, rs, pal, np); return;
     }
     {   int nx, ny, c; Span *gx = grid_spans(cw, sx, ox, &nx), *gy = grid_spans(ch, sy, oy, &ny); float *cl[4];
@@ -411,7 +420,7 @@ static void m_grid(float *const pl[4], int cw, int ch, int w, int h, float *rs[4
         free(gx); free(gy);
         {   int st = score >= 3.0 ? 3 : score >= 2.2 ? 2 : 1;      /* 1 to 3: how far the grid's lines stand out */
             snprintf(line, sizeof line, "grid snap: cells %.2f x %.2f px (offset %.2f, %.2f), %d x %d cells into %d x %d, lines %.2f times the average edge (%d of 3)", sx, sy, ox, oy, nx, ny, w, h, score, st);
-            grid_note(sx, sy, st, line); }
+            grid_note(cx, sx, sy, st, line); }
     }
 }
 /* DPID (Weber 2016): weights (|I(q) - G(p)| / Vmax) ^ lambda over the sprite pixel's area, G the area means smoothed
@@ -665,8 +674,6 @@ static int wu(const unsigned char *px, int W, int H, int N, int (*pal)[3]) {
     return i;
 }
 #undef WI
-static unsigned char GPAL[256 * 3]; static int GPAL_N;
-void shrink_set_palette(const unsigned char *rgb, int n) { if (n > 256) n = 256; if (n < 0) n = 0; sh_lock(); if (n) memcpy(GPAL, rgb, (size_t)n * 3); GPAL_N = n; sh_unlock(); }
 typedef struct { int lo, hi; } Box;
 /* one comparator per channel: no shared "which axis" variable, so the three shrink threads never race (review 4, P3-2) */
 static int cmp_ax0(const void *a, const void *b) { return ((const int *)a)[0] - ((const int *)b)[0]; }
@@ -694,9 +701,11 @@ static int mediancut(const unsigned char *px, int W, int H, int N, int (*pal)[3]
 }
 
 /* ---------------------------------------------------------------- the whole */
-int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out) {
+int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out) {
     int W, H, i, x, y, c, cx0, cy0, cx1, cy1, cw, chh, bx0, by0, bx1, by1, x0, y0, x1, y1, bw, bh, w, h, ox, oy, it;
-    unsigned char ch[3][256], *cut; double med[3]; size_t n = (size_t)dw * dh;
+    unsigned char ch[3][256], *cut; double med[3]; size_t n = (size_t)dw * dh; ShrinkCtx own;
+    if (!cx) { shrink_ctx_init(&own); cx = &own; }
+    cx->grid_cx = cx->grid_cy = 0; cx->grid_stars = -1;     /* this job's grid: none until M_GRID finds one */
     lin_init();
     shrink_size(o, ow, oh, &W, &H);
     if (dw < 16 || dh < 16) return 0;
@@ -777,7 +786,7 @@ int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, 
             if (o->method == M_DPID) m_dpid(pl, cw, chh, w, h, o->dpid_lambda / 100.0, rs);
             else if (o->method == M_SAID) m_said(pl, cw, chh, w, h, o, rs);
             else if (o->method == M_SUPERPIXEL) m_superpixel(pl, cw, chh, w, h, o, rs);
-            else if (o->method == M_GRID) m_grid(pl, cw, chh, w, h, rs, pal, npal);
+            else if (o->method == M_GRID) m_grid(cx, pl, cw, chh, w, h, rs, pal, npal);
             else m_cells(pl, cw, chh, w, h, o->method, rs, pal, npal);
         }
         for (c = 0; c < 4; c++) free(pl[c]);
@@ -849,8 +858,8 @@ int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, 
         }
         if (o->colours == C_KMEANS) np = kmeans(out, W, H, o->ncol, pal, o->dist, o->kmpp);
         if (o->colours == C_WU) np = wu(out, W, H, o->ncol, pal);
-        if (o->colours == C_PALETTE) { int gn; sh_lock(); gn = GPAL_N;      /* copied whole under the lock: never half old, half new */
-            for (np = 0; np < gn; np++) { pal[np][0] = GPAL[np * 3]; pal[np][1] = GPAL[np * 3 + 1]; pal[np][2] = GPAL[np * 3 + 2]; } sh_unlock(); }
+        if (o->colours == C_PALETTE)          /* this job's own palette (ShrinkCtx) */
+            for (np = 0; np < cx->npal; np++) { pal[np][0] = cx->pal[np * 3]; pal[np][1] = cx->pal[np * 3 + 1]; pal[np][2] = cx->pal[np * 3 + 2]; }
         if (o->colours == C_MEDIANCUT) np = mediancut(out, W, H, o->ncol, pal);
         usepal = o->colours == C_ORIGINAL || o->colours == C_SHADES || o->colours == C_KMEANS || o->colours == C_MEDIANCUT || o->colours == C_WU || (o->colours == C_PALETTE && np > 0);
         if (np && usepal && o->regions && !o->dither) {

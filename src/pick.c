@@ -131,7 +131,8 @@ enum { ST_EMPTY, ST_WAIT, ST_DRAW, ST_DONE, ST_FAIL, ST_STOP };
 enum { FROM_TOOL, FROM_UP, FROM_ORIG };
 typedef struct { int model; unsigned seed; int src; volatile int st; unsigned char *res; int rw, rh; volatile LONG gen; HBITMAP bm; LONG bmgen;
                  unsigned char *drw; int dw, dh; char err[200];
-                 int hid; } Shot;     /* hid: thrown out with N (no new one drawn): an empty cell until Ctrl+Z or the item is loaded again */
+                 int hid;             /* hid: thrown out with N (no new one drawn): an empty cell until Ctrl+Z or the item is loaded again */
+                 double gcx, gcy; int gstars; } Shot;   /* its sprite's grid snap (ShrinkCtx's grid_*), with res */
 #define MAXSHOT 40
 typedef struct { int n; Shot s[MAXSHOT]; } Round;
 #define MAXR 200
@@ -160,6 +161,7 @@ static struct {
     char descbuf[4096];                         /* what it is */
     Model m[MAXM]; int nm, pmodel;
     ShrinkOpt opt; volatile LONG optgen;        /* the shrink settings (shrink.h) and their generation */
+    unsigned char pal[256 * 3]; int npal;       /* C_PALETTE's colours (palette_apply), under cs: each shrink job copies them (job_ctx) */
     volatile LONG rs_busy, rs_abort; int tab;   /* the reshaping thread; the right panel: 0 chosen, 1 settings */              /* the models; the one whose prompt is shown */
     volatile LONG dl_busy, dl_stop; int dl_model; volatile LONGLONG dl_done, dl_total; char dl_msg[300];
     volatile LONG dl_ready;                     /* model + 1 when a Get just finished: the window thread sets its count */
@@ -785,6 +787,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "--upright")) { vlog_open(NULL, 0); vlog_echo(1); r = upright_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--shrinkall")) { vlog_open(NULL, 0); vlog_echo(1); r = shrinkall_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--shrinkcheck")) { vlog_open(NULL, 0); vlog_echo(1); r = shrinkcheck_cli(argc, argv); vlog_close(); return r; }
+        if (!strcmp(argv[1], "--shrinkrace")) { vlog_open(NULL, 0); vlog_echo(0); r = race_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--unitcheck")) { vlog_open(NULL, 0); vlog_echo(0); r = unitcheck_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--goldencheck") || !strcmp(argv[1], "--goldenmake")) { vlog_open(NULL, 0); vlog_echo(1); r = golden_cli(argc, argv, argv[1][8] == 'm'); vlog_close(); return r; }
         {   /* the old voxel upscaler's command line (voxup IN.raw OUT.raw [switches]) was retired: say so */

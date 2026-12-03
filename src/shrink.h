@@ -65,19 +65,28 @@ typedef struct {
                                       takes the colour beside it (thickness 1 only) */
 } ShrinkOpt;
 
+/* one shrink job's own state: what it reads besides the settings (the palette) and what it found (the grid). The shrinks
+   run on three threads (the reshaper, the drawing, the window): each job has its own, nothing of it is shared (MCP
+   review 12-02, item 10; before, these were globals and shrink_grid_info gave whichever thread ran last) */
+typedef struct {
+    unsigned char pal[256 * 3]; int npal;    /* in: the palette C_PALETTE maps to (RGB triples, at most 256) (B8) */
+    double grid_cx, grid_cy; int grid_stars; /* out, M_GRID: the drawing's own pixel cell found, x and y, in its pixels,
+                                                and how clearly (1 to 3; 0 = no grid found, Majority was used; -1 = this
+                                                job did not snap to a grid) */
+} ShrinkCtx;
+void shrink_ctx_init(ShrinkCtx *cx);                                          /* no palette, no grid */
+void shrink_ctx_palette(ShrinkCtx *cx, const unsigned char *rgb, int n);      /* the palette C_PALETTE maps to */
+
 void shrink_defaults(ShrinkOpt *o);
 void shrink_size(const ShrinkOpt *o, int ow, int oh, int *W, int *H);   /* the sprite's size for an original of ow x oh */
 /* drw: RGB dw x dh; orig: the sprite RGBA ow x oh. out: RGBA W x H (shrink_size), the caller's buffer (128 x 128 x 4 is
-   always enough). 0 when there is nothing to cut out */
-int shrink(const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out);
+   always enough). cx: this job's own (NULL: no palette, the grid not kept). 0 when there is nothing to cut out */
+int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out);
 const char *shrink_describe(const ShrinkOpt *o, char *buf, int n);       /* one line: what differs from the defaults */
 int shrink_set(ShrinkOpt *o, const char *key, int value);               /* by name (pick.ini, command line); 0 = no such */
 int shrink_get(const ShrinkOpt *o, const char *key, int *value);
 int orig_outlined(const unsigned char *rgba, int w, int h);              /* black fences the colours in */
 extern const char *const SHRINK_KEYS[];                                  /* every setting's name, NULL-ended */
 extern const char *const METHOD_NAMES[M_COUNT];
-/* the last grid snap (M_GRID): the drawing's own pixel cell found, x and y, in its pixels, and how clearly (1 to 3;
-   0 = no grid found, Majority was used) */
-void shrink_grid_info(double *cell_x, double *cell_y, int *stars);
-/* the palette C_PALETTE maps to (RGB triples, at most 256); set by the caller before shrinking (B8) */
-void shrink_set_palette(const unsigned char *rgb, int n);
+/* this job's grid snap (M_GRID), as in ShrinkCtx */
+void shrink_grid_info(const ShrinkCtx *cx, double *cell_x, double *cell_y, int *stars);

@@ -318,6 +318,8 @@ to a .cmd that puts it there). It builds `voxup.exe` beside it, drawing with Com
 - `voxup --unitcheck tests\licences.txt` checks the pure parts on their own.
 - `voxup --goldencheck MANIFEST` makes a frozen corpus again with the settings people use, and compares each sprite's
   pixel hash. `--goldenmake IN OUT` fills a manifest in.
+- `voxup --shrinkrace MANIFEST` shrinks the same lines (and each palette line with three other palettes) on three
+  threads at once and checks each sprite and grid is the same as one after another.
 
 ### The built-in engine
 `build.cmd sd` builds voxup with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT) inside,

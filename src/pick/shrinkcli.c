@@ -208,7 +208,7 @@ static int shrink_cli(int argc, char **argv) {
     if (!(d = stbi_load(argv[2], &dw, &dh, &n, 3))) { vlog(VLOG_ERR, "shrink", "could not read %s: %s", argv[2], stbi_failure_reason()); return 1; }
     if (!(o = load_rgba(op, &ow, &oh))) return 1;
     shrink_size(&so, ow, oh, &W, &H);
-    if (!shrink(d, dw, dh, o, ow, oh, &so, out)) { vlog(VLOG_ERR, "shrink", "%s: nothing to cut out", argv[2]); return 1; }
+    if (!shrink(NULL, d, dw, dh, o, ow, oh, &so, out)) { vlog(VLOG_ERR, "shrink", "%s: nothing to cut out", argv[2]); return 1; }
     if (!stbi_write_png(argv[4], W, H, 4, out, W * 4)) { vlog(VLOG_ERR, "shrink", "could not write %s", argv[4]); return 1; }
     return 0;
 }
@@ -293,8 +293,8 @@ static int pal_file(const char *path, unsigned char *rgb) {
     return n;
 }
 static int item_fits(int k);
-/* the palette for o's palid, into shrink.c; returns how many colours */
-static int palette_apply(const ShrinkOpt *o, int nlist, const int *list) {
+/* the palette for o's palid, into a shrink job's ShrinkCtx; returns how many colours */
+static int palette_apply(const ShrinkOpt *o, int nlist, const int *list, ShrinkCtx *cx) {
     unsigned char rgb[256 * 3]; int n = 0, i;
     if (o->palid == PAL_FILE) { if (P_PALETTE[0]) n = pal_file(P_PALETTE, rgb); }
     else if (o->palid == PAL_SET) {
@@ -305,19 +305,19 @@ static int palette_apply(const ShrinkOpt *o, int nlist, const int *list) {
             for (j = 0; j < w * h; j++) if (d[j * 4 + 3] >= 128) n = pal_add(rgb, n, d[j * 4], d[j * 4 + 1], d[j * 4 + 2]);
             stbi_image_free(d); }
     } else n = pal_hexlist(PAL_HEX[o->palid], rgb);
-    shrink_set_palette(rgb, n);
+    shrink_ctx_palette(cx, rgb, n);
     return n;
 }
 /* voxup --shrinkall SEEDSDIR OUTDIR [key=value ...]: every drawing there (SEEDSDIR\NNN\MODEL-sSEED.png) shrunk with
    those settings into OUTDIR\NNN-MODEL-sSEED.png, for measuring settings against each other (B7) */
 static int shrinkall_cli(int argc, char **argv) {
-    WIN32_FIND_DATAA fd, fi; HANDLE h, hi; char pat[MAX_PATH]; int total = 0, i; ShrinkOpt so;
+    WIN32_FIND_DATAA fd, fi; HANDLE h, hi; char pat[MAX_PATH]; int total = 0, i; ShrinkOpt so; ShrinkCtx sc;
     if (argc < 4) { fprintf(stderr, "voxup --shrinkall SEEDSDIR OUTDIR [key=value ...]\n"); return 255; }
-    shrink_defaults(&so);
+    shrink_defaults(&so); shrink_ctx_init(&sc);
     for (i = 4; i < argc; i++) { char k[40]; int v;
         if (!strncmp(argv[i], "palfile=", 8)) { snprintf(P_PALETTE, MAX_PATH, "%s", argv[i] + 8); continue; }
         if (sscanf(argv[i], "%39[^=]=%d", k, &v) != 2 || !shrink_set(&so, k, v)) { vlog(VLOG_ERR, "shrink", "not a setting: %s", argv[i]); return 255; } }
-    if (so.colours == C_PALETTE) printf("palette: %d colours\n", palette_apply(&so, 0, NULL));
+    if (so.colours == C_PALETTE) printf("palette: %d colours\n", palette_apply(&so, 0, NULL, &sc));
     mkdirs(argv[3]);
     snprintf(pat, sizeof pat, "%s\\*", argv[2]);
     if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) { vlog(VLOG_ERR, "check", "nothing in %s", argv[2]); return 1; }
@@ -334,7 +334,7 @@ static int shrinkall_cli(int argc, char **argv) {
                 snprintf(p, sizeof p, "%s\\%s\\%s", argv[2], fd.cFileName, fi.cFileName);
                 if (!(d = stbi_load(p, &dw, &dh, &n, 3))) continue;
                 memset(b, 0, sizeof b);
-                if (shrink(d, dw, dh, orig, ow, oh, &so, b)) {
+                if (shrink(&sc, d, dw, dh, orig, ow, oh, &so, b)) {
                     shrink_size(&so, ow, oh, &W, &H);
                     snprintf(op, sizeof op, "%s\\%03d-%s", argv[3], item, fi.cFileName);
                     if (stbi_write_png(op, W, H, 4, b, W * 4)) total++;
@@ -371,7 +371,7 @@ static int shrinkcheck_cli(int argc, char **argv) {
                     int r1, r2;
                     shrink_defaults(&so); if (way) so.colours = C_OWN;
                     memset(a, 0, sizeof a); memset(b, 0, sizeof b);
-                    r1 = to32(d, dw, dh, orig, ow, oh, a, !way); r2 = shrink(d, dw, dh, orig, ow, oh, &so, b);
+                    r1 = to32(d, dw, dh, orig, ow, oh, a, !way); r2 = shrink(NULL, d, dw, dh, orig, ow, oh, &so, b);
                     total++;
                     if (r1 != r2 || memcmp(a, b, (size_t)ow * oh * 16)) { bad++; printf("DIFFER %s (%s)\n", p, way ? "model's colours" : "original's colours"); }
                 }
@@ -402,21 +402,30 @@ static int sha256_mem(const void *p, size_t n, char hex[65]) {
 static void golden_path(const char *base, const char *p, char *out, size_t n) {
     if (p[0] && (p[1] == ':' || (p[0] == '\\' && p[1] == '\\'))) snprintf(out, n, "%s", p); else snprintf(out, n, "%s\\%s", base, p);
 }
-/* one line made: the sprite's hash (hex) or 0 with why */
-static int golden_one(const char *base, char *draw, char *orig, char *set, char hex[65], char *why, size_t wn) {
-    char dp[MAX_PATH], op[MAX_PATH], *tok, *sv = NULL; int dw, dh, n, ow, oh, W, H, ok = 0; unsigned char *d, *o, out[128 * 128 * 4]; ShrinkOpt so;
+/* one manifest line read: its settings, its palette (in its own ShrinkCtx), the drawing and the original. 0 with why */
+typedef struct { ShrinkOpt so; ShrinkCtx sc; unsigned char *d, *o; int dw, dh, ow, oh, W, H; } GJob;
+static int golden_load(const char *base, char *draw, char *orig, char *set, GJob *j, char *why, size_t wn) {
+    char dp[MAX_PATH], op[MAX_PATH], *tok, *sv = NULL; int n;
     golden_path(base, draw, dp, sizeof dp); golden_path(base, orig, op, sizeof op);
-    shrink_defaults(&so); P_PALETTE[0] = 0;
+    memset(j, 0, sizeof *j); shrink_defaults(&j->so); shrink_ctx_init(&j->sc); P_PALETTE[0] = 0;
     for (tok = strtok_s(set, " ", &sv); tok; tok = strtok_s(NULL, " ", &sv)) { char k[40]; int v;     /* not strtok: the caller's line loop uses it */
         if (!strncmp(tok, "palfile=", 8)) { golden_path(base, tok + 8, P_PALETTE, MAX_PATH); continue; }
-        if (sscanf(tok, "%39[^=]=%d", k, &v) != 2 || !shrink_set(&so, k, v)) { snprintf(why, wn, "not a setting: %s", tok); return 0; } }
-    if (so.colours == C_PALETTE) palette_apply(&so, 0, NULL);
-    if (!(d = stbi_load(dp, &dw, &dh, &n, 3))) { snprintf(why, wn, "could not read %s", dp); return 0; }
-    if (!(o = load_rgba(op, &ow, &oh))) { stbi_image_free(d); snprintf(why, wn, "could not read %s", op); return 0; }
-    memset(out, 0, sizeof out); shrink_size(&so, ow, oh, &W, &H);
-    if (!shrink(d, dw, dh, o, ow, oh, &so, out)) snprintf(why, wn, "nothing to cut out");
-    else ok = sha256_mem(out, (size_t)W * H * 4, hex);
-    stbi_image_free(d); stbi_image_free(o);
+        if (sscanf(tok, "%39[^=]=%d", k, &v) != 2 || !shrink_set(&j->so, k, v)) { snprintf(why, wn, "not a setting: %s", tok); return 0; } }
+    if (j->so.colours == C_PALETTE) palette_apply(&j->so, 0, NULL, &j->sc);
+    if (!(j->d = stbi_load(dp, &j->dw, &j->dh, &n, 3))) { snprintf(why, wn, "could not read %s", dp); return 0; }
+    if (!(j->o = load_rgba(op, &j->ow, &j->oh))) { stbi_image_free(j->d); j->d = NULL; snprintf(why, wn, "could not read %s", op); return 0; }
+    shrink_size(&j->so, j->ow, j->oh, &j->W, &j->H);
+    return 1;
+}
+static void golden_free(GJob *j) { if (j->d) stbi_image_free(j->d); if (j->o) stbi_image_free(j->o); j->d = j->o = NULL; }
+/* one line made: the sprite's hash (hex) or 0 with why */
+static int golden_one(const char *base, char *draw, char *orig, char *set, char hex[65], char *why, size_t wn) {
+    unsigned char out[128 * 128 * 4]; int ok = 0; GJob j;
+    if (!golden_load(base, draw, orig, set, &j, why, wn)) return 0;
+    memset(out, 0, sizeof out);
+    if (!shrink(&j.sc, j.d, j.dw, j.dh, j.o, j.ow, j.oh, &j.so, out)) snprintf(why, wn, "nothing to cut out");
+    else ok = sha256_mem(out, (size_t)j.W * j.H * 4, hex);
+    golden_free(&j);
     return ok;
 }
 static int golden_cli(int argc, char **argv, int make) {
@@ -441,5 +450,68 @@ static int golden_cli(int argc, char **argv, int make) {
     if (make) { int ok = write_all(argv[3], ob.p, ob.n); free(ob.p); printf("%d made, %d failed, written to %s\n", total, bad, argv[3]); return ok && !bad ? 0 : 1; }
     printf("%d compared, %d differ\n", total, bad);
     return bad || !total ? 1 : 0;
+}
+/* ---------------------------------------------------------------- voxup --shrinkrace MANIFEST (MCP review 12-02, item 10):
+   shrink jobs running at once on three threads give the same bytes as one after another. The jobs: every line of a
+   golden manifest (its hashes not used), and each palette line again with the other built-in palettes, so jobs with
+   different palettes and grid snaps run side by side. Each job's sprite, its "nothing to cut out" and its grid result
+   (ShrinkCtx) must equal the one-after-another run's, in two rounds. "N jobs on 3 threads, 2 rounds: 0 differ", exit 1
+   on any. */
+typedef struct { GJob j; int r; unsigned char *px; double gx, gy; int gs; } RJob;
+static RJob *RJ; static int RJ_N; static volatile LONG RJ_NEXT, RJ_BAD;
+static DWORD WINAPI race_worker(LPVOID arg) {
+    unsigned char *out = xmalloc(128 * 128 * 4); (void)arg;
+    for (;;) {
+        LONG k = InterlockedIncrement(&RJ_NEXT) - 1; RJob *q; ShrinkCtx c; int r;
+        if (k >= RJ_N) break;
+        q = &RJ[k]; c = q->j.sc;                     /* the job's own context, as each GUI job has */
+        memset(out, 0, 128 * 128 * 4);
+        r = shrink(&c, q->j.d, q->j.dw, q->j.dh, q->j.o, q->j.ow, q->j.oh, &q->j.so, out);
+        if (r != q->r || (r && memcmp(out, q->px, (size_t)q->j.W * q->j.H * 4)) || c.grid_cx != q->gx || c.grid_cy != q->gy || c.grid_stars != q->gs) {
+            InterlockedIncrement(&RJ_BAD); printf("DIFFER job %ld (%s)\n", k, r != q->r ? "cut out" : c.grid_stars != q->gs || c.grid_cx != q->gx || c.grid_cy != q->gy ? "grid" : "pixels"); }
+    }
+    free(out);
+    return 0;
+}
+static int race_cli(int argc, char **argv) {
+    char base[MAX_PATH], *t, *l, *e; int cap = 0, k, round;
+    if (argc < 3) { fprintf(stderr, "voxup --shrinkrace MANIFEST\n"); return 255; }
+    if (!(t = read_all(argv[2], NULL))) { vlog(VLOG_ERR, "race", "could not read %s", argv[2]); return 1; }
+    snprintf(base, sizeof base, "%s", argv[2]); if ((e = strrchr(base, '\\')) || (e = strrchr(base, '/'))) *e = 0; else snprintf(base, sizeof base, ".");
+    for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) {
+        char ln[2048], *f[4] = { 0 }, *q, why[300]; int nf = 0, v, pv;
+        if (!l[0] || l[0] == '#') continue;
+        snprintf(ln, sizeof ln, "%s", l);
+        for (q = ln, f[nf++] = q; *q && nf < 4; q++) if (*q == '|') { *q = 0; f[nf++] = q + 1; }
+        if (nf < 3) continue;
+        for (v = 0; v < 4; v++) {      /* v 0: the line; 1..3: a palette line with PICO-8, Game Boy, C64 instead */
+            char draw[MAX_PATH], orig[MAX_PATH], set[700];
+            snprintf(draw, sizeof draw, "%s", f[0]); snprintf(orig, sizeof orig, "%s", f[1]);
+            if (v && !strstr(f[2], "colours=7")) break;
+            pv = v ? PAL_PICO8 + v - 1 : 0;
+            if (v) snprintf(set, sizeof set, "%s palid=%d", f[2], pv); else snprintf(set, sizeof set, "%s", f[2]);
+            if (RJ_N == cap) { cap = cap ? cap * 2 : 256; RJ = realloc(RJ, sizeof *RJ * (size_t)cap); if (!RJ) { vlog(VLOG_ERR, "mem", "out of memory"); exit(3); } }
+            if (!golden_load(base, draw, orig, set, &RJ[RJ_N].j, why, sizeof why)) { printf("FAILED: %s (%s)\n", why, l); free(t); return 1; }
+            RJ_N++;
+        }
+    }
+    free(t);
+    for (k = 0; k < RJ_N; k++) {           /* one after another: the reference */
+        RJob *q = &RJ[k]; ShrinkCtx c = q->j.sc;
+        q->px = xmalloc(128 * 128 * 4); memset(q->px, 0, 128 * 128 * 4);
+        q->r = shrink(&c, q->j.d, q->j.dw, q->j.dh, q->j.o, q->j.ow, q->j.oh, &q->j.so, q->px);
+        q->gx = c.grid_cx; q->gy = c.grid_cy; q->gs = c.grid_stars;
+    }
+    for (round = 0; round < 2; round++) {   /* three at once, each taking the next job: neighbours differ in settings */
+        HANDLE th[3]; int i;
+        RJ_NEXT = 0;
+        for (i = 0; i < 3; i++) th[i] = CreateThread(NULL, 0, race_worker, NULL, 0, NULL);
+        WaitForMultipleObjects(3, th, TRUE, INFINITE);
+        for (i = 0; i < 3; i++) CloseHandle(th[i]);
+    }
+    for (k = 0; k < RJ_N; k++) { golden_free(&RJ[k].j); free(RJ[k].px); }
+    free(RJ);
+    printf("%d jobs on 3 threads, 2 rounds: %ld differ\n", RJ_N, RJ_BAD);
+    return RJ_BAD || !RJ_N ? 1 : 0;
 }
 

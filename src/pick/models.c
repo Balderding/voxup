@@ -197,12 +197,19 @@ static void unwrap(const char *s, char *o, int n) {
     o[i] = 0;
 }
 
-/* a shot's sprite made again from its drawing with these settings (the drawing read once and kept) */
-static void set_res(Shot *s, const unsigned char *px, int w, int h, LONG gen) {
+/* a shot's sprite made again from its drawing with these settings (the drawing read once and kept); cx: the shrink job
+   that made it, for its grid (NULL: not shrunk here, no grid) */
+static void set_res(Shot *s, const unsigned char *px, int w, int h, LONG gen, const ShrinkCtx *cx) {
     EnterCriticalSection(&S.cs);
     if (s->rw * s->rh != w * h || !s->res) { free(s->res); s->res = xmalloc((size_t)w * h * 4); }
     memcpy(s->res, px, (size_t)w * h * 4); s->rw = w; s->rh = h; s->gen = gen;
+    if (cx) shrink_grid_info(cx, &s->gcx, &s->gcy, &s->gstars); else { s->gcx = s->gcy = 0; s->gstars = -1; }
     LeaveCriticalSection(&S.cs);
+}
+/* a shrink job's own context: the palette copied whole under the lock (never half old, half new) */
+static void job_ctx(ShrinkCtx *cx) {
+    shrink_ctx_init(cx);
+    EnterCriticalSection(&S.cs); shrink_ctx_palette(cx, S.pal, S.npal); LeaveCriticalSection(&S.cs);
 }
 /* the picture a drawing is shrunk to: its box sets the sprite's place, its colours the palette */
 static const unsigned char *fitpic(int src) { return src == FROM_UP && S.has_up ? S.upfit : S.orig; }
@@ -234,8 +241,8 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
       if (s->model >= 0 && s->model < S.nm && S.m[s->model].shrink[0]) model_shrink_apply(&oo, S.m[s->model].shrink);   /* Iris's own keys */
       outline_for(&oo, s->src);
       out = xmalloc(128 * 128 * 4);
-      { int fw, fh; const unsigned char *fp = fit_for(s->src, &oo, &fw, &fh);
-        if (shrink(s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen); else s->gen = gen; }
+      { int fw, fh; const unsigned char *fp = fit_for(s->src, &oo, &fw, &fh); ShrinkCtx cx; job_ctx(&cx);
+        if (shrink(&cx, s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen, &cx); else s->gen = gen; }
       free(out); }
 }
 /* the reshaper's thread: its item is fixed when it starts (never S.item, which choose() changes), and stop_reshape
