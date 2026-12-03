@@ -173,6 +173,7 @@ static struct {
     HBITMAP bm_orig, bm_tool, bm_up, pv_up, pv_draw, pv_small, pv_orig; int pv_for, pv_w, pv_h; LONG pv_gen;
     int show_flags, pv_nflags;                  /* 6.4: mark lone pixels and uneven steps on the chosen sprite; how many */
     int keep_indexed;                           /* A2: Keep writes an indexed PNG (pick.ini keep_indexed=1; off by default) */
+    int blink;                                  /* B held: the chosen sprite and the original swap places (review 15) */
     HBITMAP bm_mini;                            /* the original at 32 x 32, in each picture's corner */
     int undo_item, undo_had[4]; char undo_stamp[32];   /* the keep being undone: the item, which game pictures it replaced */
     struct UndoE { int kind, item, had[4], own; char stamp[32]; ShrinkOpt opt; unsigned seq; int set; } undo[64], sundo[64]; int nundo, nsundo;   /* keeps; setting changes (review 12-02: own stack) */
@@ -269,6 +270,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     }
     if (m == WM_KEYDOWN && wp == VK_RETURN && GetKeyState(VK_CONTROL) < 0) { if (!S.busy) start_round(); return 0; }   /* Ctrl+Enter: draw, even while typing */
     if (m == WM_KEYDOWN && wp == VK_ESCAPE && S.typing) { S.unfocus = 1; return 0; }                 /* Esc: out of the text box */
+    if ((m == WM_KEYUP && wp == 'B') || m == WM_KILLFOCUS) S.blink = 0;      /* B let go (or the window left): back in place */
     if (m == WM_KEYDOWN && !S.typing && hotkey((int)wp)) return 0;
     if (m == WM_SYSKEYDOWN && wp == VK_F10 && !S.typing && hotkey(VK_F10)) return 0;   /* F10 comes as a system key */
     if (nk_gdi_handle_event(w, m, wp, lp)) return 0;

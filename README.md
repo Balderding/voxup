@@ -131,6 +131,7 @@ Everything is one click or one key away:
 | **1** **2** **3** | the right panel: Chosen, Settings, Compare |
 | **F1** to **F12** | the presets, in the order of the bar |
 | **O** / **M** | the original's colours / the model's own |
+| hold **B** | the chosen sprite and the original swap places at the same size while held (the fastest check of pose and colour) |
 | **C**, or **Write credits** under Pictures (inbox set only) | write `CREDITS.txt` in `out\inbox-set\kept`: title, author, source and licence of each kept inbox picture whose licence asks for credit (CC-BY, OGA-BY), CC0 / Public Domain listed apart; rebuilt each time, so an undone keep drops out |
 
 No key does anything while a text box or a number is being typed in (but Ctrl+Enter); **Esc** leaves the text box.

@@ -391,7 +391,26 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
-CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def bmp_px(p):
+    from PIL import Image
+    import numpy as np
+    return np.asarray(Image.open(p).convert("RGB")).astype(int)
+
+
+def t_blink():
+    """hold B (review 15): with B down the chosen sprite and the original swap places in the right panel; let go, back.
+    Two plain shots are equal (the picture is steady), the B shot differs from them, and only inside the right panel"""
+    T = seeded("blink"); shot = os.path.join(T, "shot.bmp"); px = []
+    for i, extra in enumerate(([], [], ["--key", "66"])):
+        log = run(T, ["4"] + extra); px.append(bmp_px(shot)); shutil.copy(shot, os.path.join(T, "blink-%d.bmp" % i))
+    diff = (px[2] != px[0]).any(2); cols = diff.any(0).nonzero()[0]
+    steady = (px[0] == px[1]).all()
+    right = cols.size > 0 and cols.min() > px[0].shape[1] - 360      # the right panel (330 wide by default)
+    report("hold B: the chosen sprite and the original swap (right panel only)", bool(steady and right and "B held: the original in the chosen" in log),
+           "steady %s, %d columns differ from x=%s" % (steady, cols.size, cols.min() if cols.size else "-"))
+
+
+CHECKS = {"blink": t_blink, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 
