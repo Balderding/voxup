@@ -1034,8 +1034,199 @@ static void st_edge(Post *P) {
     }
 }
 
+static void st_outline(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    unsigned char *on = P->on; const unsigned char *orig = P->orig; int ow = P->ow, oh = P->oh, outl = P->outl, i, x, y, c;
+    /* 9. the outline, othick rings (the rings after the first take the colour of the ring inside them) */
+    if (outl != O_NONE) for (int ring = 0; ring < (o->othick < 1 ? 1 : o->othick); ring++) {
+        unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
+        for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int k = y * W + x, u, v, touch = 0; unsigned char *p = out + (size_t)k * 4;
+            if (on[k]) continue;
+            touch = nb4(on, W, H, x, y) > 0;
+            if (!touch && outl == O_BLACK8) for (v = -1; v <= 1; v += 2) for (u = -1; u <= 1; u += 2) { int xx = x + u, yy = y + v; if (xx >= 0 && yy >= 0 && xx < W && yy < H && on[yy * W + xx]) touch = 1; }
+            if (!touch) continue;
+            p[0] = p[1] = p[2] = 0; p[3] = 255;
+            if (ring > 0) {        /* an outer ring: the colour of the ring pixel beside it */
+                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d;
+                for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0];
+                    if (xx >= 0 && yy >= 0 && xx < W && yy < H && on[yy * W + xx]) { memcpy(p, cp + ((size_t)yy * W + xx) * 4, 3); break; } }
+            } else if (outl == O_SELECTIVE) {   /* a darker shade of the commonest coloured neighbour */
+                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d, bestn = 0, bi = -1, q, cand[4], nc = 0;
+                for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0]; const unsigned char *t;
+                    if (xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
+                    t = cp + ((size_t)yy * W + xx) * 4; if (t[0] | t[1] | t[2]) cand[nc++] = yy * W + xx; }
+                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                if (bi >= 0) for (c = 0; c < 3; c++) p[c] = (unsigned char)(cp[(size_t)bi * 4 + c] * 45 / 100);
+            } else if (outl == O_SELRAMP) {     /* 6.3: the next darker of the original's own colours (black when none is) */
+                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d, bestn = 0, bi = -1, q, cand[4], nc = 0;
+                for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0]; const unsigned char *t;
+                    if (xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
+                    t = cp + ((size_t)yy * W + xx) * 4; if (t[0] | t[1] | t[2]) cand[nc++] = yy * W + xx; }
+                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                if (bi >= 0 && orig) {
+                    const unsigned char *f = cp + (size_t)bi * 4; int fl = f[0] * 299 + f[1] * 587 + f[2] * 114, j, bd = 0x7fffffff;
+                    int tr = f[0] * 45 / 100, tg = f[1] * 45 / 100, tb = f[2] * 45 / 100;    /* aim: today's darker shade, then */
+                    for (j = 0; j < ow * oh; j++) {                                              /* the nearest original colour darker than the fill */
+                        const unsigned char *g = orig + (size_t)j * 4; int gl, dd;
+                        if (g[3] < 128 || !(g[0] | g[1] | g[2])) continue;
+                        gl = g[0] * 299 + g[1] * 587 + g[2] * 114; if (gl >= fl - 8000) continue;
+                        dd = (g[0] - tr) * (g[0] - tr) * 2 + (g[1] - tg) * (g[1] - tg) * 4 + (g[2] - tb) * (g[2] - tb) * 3;
+                        if (dd < bd) { bd = dd; p[0] = g[0]; p[1] = g[1]; p[2] = g[2]; }
+                    }
+                }
+            }
+        }
+        free(cp);
+    }
+}
+static void st_jaggies(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    unsigned char *on = P->on; int i, x, y, it;
+    /* 8b. doubled corners: a black pixel whose two black 4-neighbours make an L, with no other colour beside it */
+    if (o->jaggies) for (it = 0; it < 2; it++) {
+        int any = 0;
+        for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127 && !(out[i * 4] | out[i * 4 + 1] | out[i * 4 + 2]);   /* black */
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int k = y * W + x, l = x > 0 && on[k - 1], r = x < W - 1 && on[k + 1], u = y > 0 && on[k - W], d = y < H - 1 && on[k + W], q, col = 0;
+            static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            if (!on[k] || l + r + u + d != 2 || (l && r) || (u && d)) continue;
+            for (q = 0; q < 4; q++) { int xx = x + D[q][1], yy = y + D[q][0]; if (xx >= 0 && yy >= 0 && xx < W && yy < H && out[(yy * W + xx) * 4 + 3] > 127 && !on[yy * W + xx]) col = 1; }
+            if (col) continue;
+            { int dx = r ? 1 : -1, dy = d ? 1 : -1, xx = x + dx, yy = y + dy;    /* the L's inside corner must not be black too (a 2 x 2 block) */
+              if (xx >= 0 && yy >= 0 && xx < W && yy < H && on[yy * W + xx]) continue; }
+            out[k * 4] = out[k * 4 + 1] = out[k * 4 + 2] = out[k * 4 + 3] = 0; on[k] = 0; any = 1;
+        }
+        if (!any) break;
+    }
+}
+static void st_notch(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    int x, y;
+    /* 8d. a black pixel biting into the body (colour above and below, colour on one side, black on the other) takes
+       the colour beside it; the same turned on its side */
+    if (o->notch) {
+        unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
+        #define BK(xx, yy) (cp[((yy) * W + (xx)) * 4 + 3] > 127 && !(cp[((yy) * W + (xx)) * 4] | cp[((yy) * W + (xx)) * 4 + 1] | cp[((yy) * W + (xx)) * 4 + 2]))
+        #define CO(xx, yy) (cp[((yy) * W + (xx)) * 4 + 3] > 127 && !BK(xx, yy))
+        for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+            if (!BK(x, y)) continue;
+            if (CO(x, y - 1) && CO(x, y + 1) && CO(x - 1, y) != CO(x + 1, y) && (BK(x - 1, y) || BK(x + 1, y)))
+                memcpy(out + ((size_t)y * W + x) * 4, cp + ((size_t)y * W + (CO(x + 1, y) ? x + 1 : x - 1)) * 4, 4);
+            else if (CO(x - 1, y) && CO(x + 1, y) && CO(x, y - 1) != CO(x, y + 1) && (BK(x, y - 1) || BK(x, y + 1)))
+                memcpy(out + ((size_t)y * W + x) * 4, cp + ((size_t)(CO(x, y + 1) ? y + 1 : y - 1) * W + x) * 4, 4);
+        }
+        free(cp);
+    }
+}
+static void st_blocks(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    int x, y;
+    /* 8e. a 2 x 2 block of black: the one of its pixels with no clear neighbour and the most coloured ones takes the
+       colour of one of them (the outline stays one pixel wide) */
+    if (o->blocks) {
+        unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
+        for (y = 0; y < H - 1; y++) for (x = 0; x < W - 1; x++) {
+            int k, best = -1, bn = 0, bsrc = -1;
+            if (!(BK(x, y) && BK(x + 1, y) && BK(x, y + 1) && BK(x + 1, y + 1))) continue;
+            for (k = 0; k < 4; k++) {
+                int xx = x + (k & 1), yy = y + (k >> 1), d2, ncol = 0, clear = 0, src = -1; static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+                for (d2 = 0; d2 < 4; d2++) { int ax = xx + D[d2][0], ay = yy + D[d2][1];
+                    if (ax < 0 || ay < 0 || ax >= W || ay >= H || cp[(ay * W + ax) * 4 + 3] <= 127) { clear = 1; continue; }
+                    if (CO(ax, ay)) { ncol++; src = ay * W + ax; } }
+                if (!clear && ncol > bn) { bn = ncol; best = yy * W + xx; bsrc = src; }
+            }
+            if (best >= 0) { memcpy(out + (size_t)best * 4, cp + (size_t)bsrc * 4, 4); memcpy(cp + (size_t)best * 4, cp + (size_t)bsrc * 4, 4); }
+        }
+        free(cp);
+        #undef BK
+        #undef CO
+    }
+}
+static void st_othin(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    unsigned char *on = P->on; int outl = P->outl, i, x, y;
+    /* 8g. a one-pixel outline (2026-12-01, the user: "the outline is 1 pixel thick"). The edge ring is the covered
+       pixels with a clear 4-neighbour (or on the border). The dark band behind it: covered pixels of the edge
+       pixel's colour joined to it through that colour, at most 3 steps in. The band is refilled from the inside
+       outwards: each pass, a band pixel with body pixels (covered, not edge, not band) among its 8 neighbours takes
+       their commonest colour and becomes body. A band pixel the body never reaches (a thin part) stays. */
+    if (o->othin && outl != O_NONE && o->othick <= 1) {
+        unsigned char *band = xm((size_t)W * H), *cp = xm((size_t)W * H * 4); int step, more = 1;
+        memset(band, 0, (size_t)W * H);
+        for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int k = y * W + x;          /* 1 = the edge ring */
+            if (on[k] && (x == 0 || y == 0 || x == W - 1 || y == H - 1 || !on[k - 1] || !on[k + 1] || !on[k - W] || !on[k + W])) band[k] = 1; }
+        for (step = 2; step <= 4; step++)                                              /* 2..4 = the band, by depth */
+            for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int k = y * W + x, d;
+                if (!on[k] || band[k]) continue;
+                for (d = 0; d < 4; d++) { int kk = (y + D[d][0]) * W + x + D[d][1];
+                    if (band[kk] == step - 1 && !memcmp(out + (size_t)kk * 4, out + (size_t)k * 4, 3)) { band[k] = (unsigned char)step; break; } }
+            }
+        while (more) {
+            more = 0; memcpy(cp, out, (size_t)W * H * 4);
+            for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+                int k = y * W + x, u, v, cand[8], nc = 0, q, bestn = 0, bi = -1;
+                if (band[k] < 2) continue;
+                for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) { int kk = (y + v) * W + x + u;
+                    if ((u || v) && on[kk] && !band[kk]) cand[nc++] = kk; }
+                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                if (bi >= 0) { memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3); band[k] = 255; more = 1; }
+            }
+            for (i = 0; i < W * H; i++) if (band[i] == 255) { band[i] = 0; on[i] = 2; }  /* filled this pass: body now */
+        }
+        /* a refilled pixel that shares its colour with none of its 4 neighbours (the refill copies from the 8, often
+           a diagonal) takes the commonest colour of its coloured 4 neighbours: no lone pixels along the old rim */
+        memcpy(cp, out, (size_t)W * H * 4);
+        for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
+            static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            int k = y * W + x, d, same = 0, cand[4], nc = 0, q, bestn = 0, bi = -1;
+            if (on[k] != 2) continue;
+            for (d = 0; d < 4; d++) { int kk = (y + D[d][0]) * W + x + D[d][1]; const unsigned char *t = cp + (size_t)kk * 4;
+                if (!on[kk]) continue;
+                if (!memcmp(t, cp + (size_t)k * 4, 3)) same++;
+                else if (t[0] | t[1] | t[2]) cand[nc++] = kk; }                              /* not the black ring */
+            if (same) continue;
+            for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+            if (bi >= 0) memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3);
+        }
+        for (i = 0; i < W * H; i++) on[i] = on[i] != 0;
+        free(band); free(cp);
+    }
+}
+static void st_accents(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    const unsigned char *orig = P->orig; int ow = P->ow, oh = P->oh, x, y;
+    /* 8f. accents (2026-12-01, plan A2: on 448 + 510 drawings every base kept the original's rare colours 9 to 18
+       points more often, colour match up, shape and outline the same): a colour on 3 or fewer of the original's
+       pixels (not black) that the shrink lost is put back where the original has it, on covered, non-black pixels.
+       Only when the shapes overlap by half or more: below that the drawing's pose is not the original's. */
+    if (o->accents && orig && ow > 0 && oh > 0 && (o->colours == C_ORIGINAL || o->colours == C_SHADES)) {
+        int inter = 0, uni = 0, i, j;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int a = out[((size_t)y * W + x) * 4 + 3] > 127, b = orig[((size_t)(y * oh / H) * ow + x * ow / W) * 4 + 3] >= 128;
+            inter += a && b; uni += a || b;
+        }
+        if (uni && inter * 2 >= uni) for (i = 0; i < ow * oh; i++) {
+            const unsigned char *c = orig + (size_t)i * 4; int cnt = 0, first = 1, there = 0;
+            if (c[3] < 128 || !(c[0] | c[1] | c[2])) continue;
+            for (j = 0; j < ow * oh; j++) { const unsigned char *q = orig + (size_t)j * 4;
+                if (q[3] >= 128 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]) { cnt++; if (j < i) first = 0; } }
+            if (cnt > 3 || !first) continue;          /* a rare colour, each looked at once */
+            for (j = 0; j < W * H && !there; j++) { const unsigned char *q = out + (size_t)j * 4; there = q[3] > 127 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]; }
+            if (there) continue;
+            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+                unsigned char *p = out + ((size_t)y * W + x) * 4; const unsigned char *q = orig + ((size_t)(y * oh / H) * ow + x * ow / W) * 4;
+                if (p[3] > 127 && (p[0] | p[1] | p[2]) && q[3] >= 128 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]) { p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; }
+            }
+        }
+    }
+}
+
 int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out) {
-    int W, H, i, x, y, c, cx0, cy0, cx1, cy1, cw, chh, bx0, by0, bx1, by1, lin, it;
+    int W, H, c, cx0, cy0, cx1, cy1, cw, chh, bx0, by0, bx1, by1, lin;
     unsigned char *cut, *crop, *sil; float *pl[4], *rs[4]; Fit f; ShrinkCtx own;
     if (!cx) { shrink_ctx_init(&own); cx = &own; }
     cx->grid_cx = cx->grid_cy = 0; cx->grid_stars = -1;     /* this job's grid: none until M_GRID finds one */
@@ -1059,179 +1250,19 @@ int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsign
         unsigned char *on = xm((size_t)W * H), *m2 = xm((size_t)W * H);
         int (*pal)[3] = xm(sizeof(int[3]) * (size_t)(ow * oh * 3 + 64)), outl = o->outline == O_AUTO ? (orig_outlined(orig, ow, oh) ? O_BLACK4 : O_NONE) : o->outline;
         Post P; P.o = o; P.cx = cx; P.orig = orig; P.ow = ow; P.oh = oh; P.out = out; P.W = W; P.H = H; P.on = on; P.m2 = m2; P.pal = pal; P.np = 0; P.usepal = 0; P.outl = outl;
-        st_pinholes(&P);
-        st_palette(&P);
+        st_pinholes(&P);        /* 5 */
+        st_palette(&P);         /* 6: the palette, then the colours snapped to it */
         st_colours(&P);
-        st_peel(&P);
-        st_edgestray(&P);
-        st_orphans(&P);
-        st_edge(&P);
-        /* 9. the outline, othick rings (the rings after the first take the colour of the ring inside them) */
-        if (outl != O_NONE) for (int ring = 0; ring < (o->othick < 1 ? 1 : o->othick); ring++) {
-            unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
-            for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int k = y * W + x, u, v, touch = 0; unsigned char *p = out + (size_t)k * 4;
-                if (on[k]) continue;
-                touch = nb4(on, W, H, x, y) > 0;
-                if (!touch && outl == O_BLACK8) for (v = -1; v <= 1; v += 2) for (u = -1; u <= 1; u += 2) { int xx = x + u, yy = y + v; if (xx >= 0 && yy >= 0 && xx < W && yy < H && on[yy * W + xx]) touch = 1; }
-                if (!touch) continue;
-                p[0] = p[1] = p[2] = 0; p[3] = 255;
-                if (ring > 0) {        /* an outer ring: the colour of the ring pixel beside it */
-                    static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d;
-                    for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0];
-                        if (xx >= 0 && yy >= 0 && xx < W && yy < H && on[yy * W + xx]) { memcpy(p, cp + ((size_t)yy * W + xx) * 4, 3); break; } }
-                } else if (outl == O_SELECTIVE) {   /* a darker shade of the commonest coloured neighbour */
-                    static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d, bestn = 0, bi = -1, q, cand[4], nc = 0;
-                    for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0]; const unsigned char *t;
-                        if (xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
-                        t = cp + ((size_t)yy * W + xx) * 4; if (t[0] | t[1] | t[2]) cand[nc++] = yy * W + xx; }
-                    for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
-                    if (bi >= 0) for (c = 0; c < 3; c++) p[c] = (unsigned char)(cp[(size_t)bi * 4 + c] * 45 / 100);
-                } else if (outl == O_SELRAMP) {     /* 6.3: the next darker of the original's own colours (black when none is) */
-                    static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int d, bestn = 0, bi = -1, q, cand[4], nc = 0;
-                    for (d = 0; d < 4; d++) { int xx = x + D[d][1], yy = y + D[d][0]; const unsigned char *t;
-                        if (xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
-                        t = cp + ((size_t)yy * W + xx) * 4; if (t[0] | t[1] | t[2]) cand[nc++] = yy * W + xx; }
-                    for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
-                    if (bi >= 0 && orig) {
-                        const unsigned char *f = cp + (size_t)bi * 4; int fl = f[0] * 299 + f[1] * 587 + f[2] * 114, j, bd = 0x7fffffff;
-                        int tr = f[0] * 45 / 100, tg = f[1] * 45 / 100, tb = f[2] * 45 / 100;    /* aim: today's darker shade, then */
-                        for (j = 0; j < ow * oh; j++) {                                              /* the nearest original colour darker than the fill */
-                            const unsigned char *g = orig + (size_t)j * 4; int gl, dd;
-                            if (g[3] < 128 || !(g[0] | g[1] | g[2])) continue;
-                            gl = g[0] * 299 + g[1] * 587 + g[2] * 114; if (gl >= fl - 8000) continue;
-                            dd = (g[0] - tr) * (g[0] - tr) * 2 + (g[1] - tg) * (g[1] - tg) * 4 + (g[2] - tb) * (g[2] - tb) * 3;
-                            if (dd < bd) { bd = dd; p[0] = g[0]; p[1] = g[1]; p[2] = g[2]; }
-                        }
-                    }
-                }
-            }
-            free(cp);
-        }
-        /* 8b. doubled corners: a black pixel whose two black 4-neighbours make an L, with no other colour beside it */
-        if (o->jaggies) for (it = 0; it < 2; it++) {
-            int any = 0;
-            for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127 && !(out[i * 4] | out[i * 4 + 1] | out[i * 4 + 2]);   /* black */
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int k = y * W + x, l = x > 0 && on[k - 1], r = x < W - 1 && on[k + 1], u = y > 0 && on[k - W], d = y < H - 1 && on[k + W], q, col = 0;
-                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
-                if (!on[k] || l + r + u + d != 2 || (l && r) || (u && d)) continue;
-                for (q = 0; q < 4; q++) { int xx = x + D[q][1], yy = y + D[q][0]; if (xx >= 0 && yy >= 0 && xx < W && yy < H && out[(yy * W + xx) * 4 + 3] > 127 && !on[yy * W + xx]) col = 1; }
-                if (col) continue;
-                { int dx = r ? 1 : -1, dy = d ? 1 : -1, xx = x + dx, yy = y + dy;    /* the L's inside corner must not be black too (a 2 x 2 block) */
-                  if (xx >= 0 && yy >= 0 && xx < W && yy < H && on[yy * W + xx]) continue; }
-                out[k * 4] = out[k * 4 + 1] = out[k * 4 + 2] = out[k * 4 + 3] = 0; on[k] = 0; any = 1;
-            }
-            if (!any) break;
-        }
-        /* 8d. a black pixel biting into the body (colour above and below, colour on one side, black on the other) takes
-           the colour beside it; the same turned on its side */
-        if (o->notch) {
-            unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
-            #define BK(xx, yy) (cp[((yy) * W + (xx)) * 4 + 3] > 127 && !(cp[((yy) * W + (xx)) * 4] | cp[((yy) * W + (xx)) * 4 + 1] | cp[((yy) * W + (xx)) * 4 + 2]))
-            #define CO(xx, yy) (cp[((yy) * W + (xx)) * 4 + 3] > 127 && !BK(xx, yy))
-            for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
-                if (!BK(x, y)) continue;
-                if (CO(x, y - 1) && CO(x, y + 1) && CO(x - 1, y) != CO(x + 1, y) && (BK(x - 1, y) || BK(x + 1, y)))
-                    memcpy(out + ((size_t)y * W + x) * 4, cp + ((size_t)y * W + (CO(x + 1, y) ? x + 1 : x - 1)) * 4, 4);
-                else if (CO(x - 1, y) && CO(x + 1, y) && CO(x, y - 1) != CO(x, y + 1) && (BK(x, y - 1) || BK(x, y + 1)))
-                    memcpy(out + ((size_t)y * W + x) * 4, cp + ((size_t)(CO(x, y + 1) ? y + 1 : y - 1) * W + x) * 4, 4);
-            }
-            free(cp);
-        }
-        /* 8e. a 2 x 2 block of black: the one of its pixels with no clear neighbour and the most coloured ones takes the
-           colour of one of them (the outline stays one pixel wide) */
-        if (o->blocks) {
-            unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
-            for (y = 0; y < H - 1; y++) for (x = 0; x < W - 1; x++) {
-                int k, best = -1, bn = 0, bsrc = -1;
-                if (!(BK(x, y) && BK(x + 1, y) && BK(x, y + 1) && BK(x + 1, y + 1))) continue;
-                for (k = 0; k < 4; k++) {
-                    int xx = x + (k & 1), yy = y + (k >> 1), d2, ncol = 0, clear = 0, src = -1; static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
-                    for (d2 = 0; d2 < 4; d2++) { int ax = xx + D[d2][0], ay = yy + D[d2][1];
-                        if (ax < 0 || ay < 0 || ax >= W || ay >= H || cp[(ay * W + ax) * 4 + 3] <= 127) { clear = 1; continue; }
-                        if (CO(ax, ay)) { ncol++; src = ay * W + ax; } }
-                    if (!clear && ncol > bn) { bn = ncol; best = yy * W + xx; bsrc = src; }
-                }
-                if (best >= 0) { memcpy(out + (size_t)best * 4, cp + (size_t)bsrc * 4, 4); memcpy(cp + (size_t)best * 4, cp + (size_t)bsrc * 4, 4); }
-            }
-            free(cp);
-            #undef BK
-            #undef CO
-        }
-        /* 8g. a one-pixel outline (2026-12-01, the user: "the outline is 1 pixel thick"). The edge ring is the covered
-           pixels with a clear 4-neighbour (or on the border). The dark band behind it: covered pixels of the edge
-           pixel's colour joined to it through that colour, at most 3 steps in. The band is refilled from the inside
-           outwards: each pass, a band pixel with body pixels (covered, not edge, not band) among its 8 neighbours takes
-           their commonest colour and becomes body. A band pixel the body never reaches (a thin part) stays. */
-        if (o->othin && outl != O_NONE && o->othick <= 1) {
-            unsigned char *band = xm((size_t)W * H), *cp = xm((size_t)W * H * 4); int step, more = 1;
-            memset(band, 0, (size_t)W * H);
-            for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int k = y * W + x;          /* 1 = the edge ring */
-                if (on[k] && (x == 0 || y == 0 || x == W - 1 || y == H - 1 || !on[k - 1] || !on[k + 1] || !on[k - W] || !on[k + W])) band[k] = 1; }
-            for (step = 2; step <= 4; step++)                                              /* 2..4 = the band, by depth */
-                for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
-                    static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }; int k = y * W + x, d;
-                    if (!on[k] || band[k]) continue;
-                    for (d = 0; d < 4; d++) { int kk = (y + D[d][0]) * W + x + D[d][1];
-                        if (band[kk] == step - 1 && !memcmp(out + (size_t)kk * 4, out + (size_t)k * 4, 3)) { band[k] = (unsigned char)step; break; } }
-                }
-            while (more) {
-                more = 0; memcpy(cp, out, (size_t)W * H * 4);
-                for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
-                    int k = y * W + x, u, v, cand[8], nc = 0, q, bestn = 0, bi = -1;
-                    if (band[k] < 2) continue;
-                    for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) { int kk = (y + v) * W + x + u;
-                        if ((u || v) && on[kk] && !band[kk]) cand[nc++] = kk; }
-                    for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
-                    if (bi >= 0) { memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3); band[k] = 255; more = 1; }
-                }
-                for (i = 0; i < W * H; i++) if (band[i] == 255) { band[i] = 0; on[i] = 2; }  /* filled this pass: body now */
-            }
-            /* a refilled pixel that shares its colour with none of its 4 neighbours (the refill copies from the 8, often
-               a diagonal) takes the commonest colour of its coloured 4 neighbours: no lone pixels along the old rim */
-            memcpy(cp, out, (size_t)W * H * 4);
-            for (y = 1; y < H - 1; y++) for (x = 1; x < W - 1; x++) {
-                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
-                int k = y * W + x, d, same = 0, cand[4], nc = 0, q, bestn = 0, bi = -1;
-                if (on[k] != 2) continue;
-                for (d = 0; d < 4; d++) { int kk = (y + D[d][0]) * W + x + D[d][1]; const unsigned char *t = cp + (size_t)kk * 4;
-                    if (!on[kk]) continue;
-                    if (!memcmp(t, cp + (size_t)k * 4, 3)) same++;
-                    else if (t[0] | t[1] | t[2]) cand[nc++] = kk; }                              /* not the black ring */
-                if (same) continue;
-                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
-                if (bi >= 0) memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 3);
-            }
-            for (i = 0; i < W * H; i++) on[i] = on[i] != 0;
-            free(band); free(cp);
-        }
-        /* 8f. accents (2026-12-01, plan A2: on 448 + 510 drawings every base kept the original's rare colours 9 to 18
-           points more often, colour match up, shape and outline the same): a colour on 3 or fewer of the original's
-           pixels (not black) that the shrink lost is put back where the original has it, on covered, non-black pixels.
-           Only when the shapes overlap by half or more: below that the drawing's pose is not the original's. */
-        if (o->accents && orig && ow > 0 && oh > 0 && (o->colours == C_ORIGINAL || o->colours == C_SHADES)) {
-            int inter = 0, uni = 0, i, j;
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int a = out[((size_t)y * W + x) * 4 + 3] > 127, b = orig[((size_t)(y * oh / H) * ow + x * ow / W) * 4 + 3] >= 128;
-                inter += a && b; uni += a || b;
-            }
-            if (uni && inter * 2 >= uni) for (i = 0; i < ow * oh; i++) {
-                const unsigned char *c = orig + (size_t)i * 4; int cnt = 0, first = 1, there = 0;
-                if (c[3] < 128 || !(c[0] | c[1] | c[2])) continue;
-                for (j = 0; j < ow * oh; j++) { const unsigned char *q = orig + (size_t)j * 4;
-                    if (q[3] >= 128 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]) { cnt++; if (j < i) first = 0; } }
-                if (cnt > 3 || !first) continue;          /* a rare colour, each looked at once */
-                for (j = 0; j < W * H && !there; j++) { const unsigned char *q = out + (size_t)j * 4; there = q[3] > 127 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]; }
-                if (there) continue;
-                for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                    unsigned char *p = out + ((size_t)y * W + x) * 4; const unsigned char *q = orig + ((size_t)(y * oh / H) * ow + x * ow / W) * 4;
-                    if (p[3] > 127 && (p[0] | p[1] | p[2]) && q[3] >= 128 && q[0] == c[0] && q[1] == c[1] && q[2] == c[2]) { p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; }
-                }
-            }
-        }
+        st_peel(&P);            /* 7 */
+        st_edgestray(&P);       /* 8 */
+        st_orphans(&P);         /* 8a */
+        st_edge(&P);            /* 8c */
+        st_outline(&P);         /* 9 */
+        st_jaggies(&P);         /* 8b */
+        st_notch(&P);           /* 8d */
+        st_blocks(&P);          /* 8e (BK and CO, st_notch's, #undef there) */
+        st_othin(&P);           /* 8g */
+        st_accents(&P);         /* 8f */
         free(on); free(m2); free(pal);
     }
     return 1;
