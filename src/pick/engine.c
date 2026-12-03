@@ -287,8 +287,8 @@ static void opt_check(void) {
         if (have) {
             InterlockedIncrement(&S.optgen); kick_reshape(); if (S.own_opt) item_opt_save(S.item);
             if (!UNDOING && last_item == S.item && (TEST_NOMERGE || GetTickCount() - last_t > 700 || undo_newest() != 2)) {
-                int u; if (S.nsundo == 64) { memmove(&S.sundo[0], &S.sundo[1], sizeof S.sundo[0] * 63); S.nsundo--; }   /* only setting changes fall off this stack */
-                u = S.nsundo++; S.sundo[u].kind = 2; S.sundo[u].item = S.item; S.sundo[u].opt = last; S.sundo[u].own = S.own_opt; S.sundo[u].seq = ++S.useq; S.sundo[u].set = INBOX_ON;     /* the settings from before */
+                int u = UNDO_PUSH(S.sundo, S.nsundo);   /* only setting changes fall off this stack */
+                S.sundo[u].kind = 2; S.sundo[u].item = S.item; S.sundo[u].opt = last; S.sundo[u].own = S.own_opt; S.sundo[u].seq = ++S.useq; S.sundo[u].set = INBOX_ON;     /* the settings from before */
             }
             last_t = GetTickCount();
         }

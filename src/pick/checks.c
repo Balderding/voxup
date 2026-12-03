@@ -90,6 +90,22 @@ static int unitcheck_cli(int argc, char **argv) {
         uc(!bad, "pick.ini: every shrink setting and the window's settings come back");
         snprintf(p, sizeof p, "%s\\pick.ini", tmp); DeleteFileA(p); snprintf(p, sizeof p, "%s\\x.LICENSE.txt", tmp); DeleteFileA(p); RemoveDirectoryA(tmp);   /* its own temp files */
         snprintf(WORK, MAX_PATH, "%s", was); }
+    /* write_all writes whole or not at all (item 8): a second write that fails (the file held open by another program
+       without delete sharing, or read-only) leaves the first content as it was */
+    {   char f[MAX_PATH], t[MAX_PATH + 8], *r; HANDLE h; int got, ok;
+        mkdirs(tmp); snprintf(f, sizeof f, "%s\\atomic.txt", tmp); snprintf(t, sizeof t, "%s.tmp", f);
+        got = write_all(f, "old content", 11); r = read_all(f, NULL);
+        uc(got && r && !strcmp(r, "old content") && !exists(t), "write_all: written whole, no .tmp left"); free(r);
+        h = CreateFileA(f, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        got = write_all(f, "NEW", 3); if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        r = read_all(f, NULL); ok = h != INVALID_HANDLE_VALUE && !got && r && !strcmp(r, "old content");
+        uc(ok, "write_all: the file held open, the write fails and the old content stays (%s)", r ? r : "(unreadable)"); free(r);
+        SetFileAttributesA(f, FILE_ATTRIBUTE_READONLY);
+        got = write_all(f, "NEW", 3); SetFileAttributesA(f, FILE_ATTRIBUTE_NORMAL);
+        r = read_all(f, NULL); uc(!got && r && !strcmp(r, "old content"), "write_all: read-only file, the write fails and the old content stays (%s)", r ? r : "(unreadable)"); free(r);
+        got = write_all(f, "new content", 11); r = read_all(f, NULL);
+        uc(got && r && !strcmp(r, "new content") && !exists(t), "write_all: the next write replaces it, no .tmp left"); free(r);
+        DeleteFileA(f); DeleteFileA(t); RemoveDirectoryA(tmp); }   /* its own temp files */
     printf("%d checks, %d failed\n", UC_N, UC_FAIL);
     return UC_FAIL ? 1 : 0;
 }

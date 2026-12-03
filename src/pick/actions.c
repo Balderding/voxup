@@ -128,8 +128,7 @@ static void cull_one(int k) {
     if (s->st != ST_DONE || s->hid) return;
     itemdir(S.item, p, sizeof p); strcat(p, "\\rejected.txt"); snprintf(l, sizeof l, "%s %u", S.m[s->model].id, s->seed); append_line(p, l);
     s->hid = 1;
-    if (S.ncull == 64) { memmove(&S.cull[0], &S.cull[1], sizeof S.cull[0] * 63); S.ncull--; }   /* only culls fall off this stack */
-    c = S.ncull++; S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq; S.cull[c].set = INBOX_ON;
+    c = UNDO_PUSH(S.cull, S.ncull); S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq; S.cull[c].set = INBOX_ON;
     S.pv_for = -1; S.cmp_for = -1; S.sel = -1;
     for (j = 1; j < R->n; j++) { int q = (k + j) % R->n; if (R->s[q].st == ST_DONE && !R->s[q].hid) { S.sel = q; break; } }
     vlog(VLOG_INFO, "pick", "%03d: %s seed %u thrown out (N)", S.item, S.m[s->model].id, s->seed);

@@ -60,8 +60,10 @@ static int png_indexed(const unsigned char *px, int w, int h, Buf *out, int *nco
     unsigned char order[256 * 3]; int no = index_order(order); return png_indexed_by(px, w, h, order, no, out, ncol); }
 /* the kept picture written as the settings say: indexed when wanted and possible, else RGBA (as before A2) */
 static int keep_write(const char *dst, const unsigned char *px, int rw, int rh, const Buf *ix) {
+    Buf b = { 0 }; int ok;
     if (ix && ix->n) return write_all(dst, ix->p, ix->n);
-    return stbi_write_png(dst, rw, rh, 4, px, rw * 4);
+    if (!stbi_write_png_to_func(png_cb, &b, rw, rh, 4, px, rw * 4) || !b.n) { free(b.p); vlog(VLOG_ERR, "keep", "could not make the PNG for %s", dst); return 0; }
+    ok = write_all(dst, b.p, b.n); free(b.p); return ok;     /* the same bytes stbi_write_png wrote, now via NAME.tmp (item 8) */
 }
 static void recipe_make(Buf *b, const Shot *s, int item, int rw, int rh, const unsigned char *order, int norder);   /* pick/replay.c */
 static void recipe_file(Buf *b, const char *path);
@@ -135,8 +137,7 @@ static void keep(void) {
         write_all(dst, kb.p, kb.n); free(kb.p); free(rc.p); }
     S.kept[S.item] = 1; read_kept(S.item);
     S.undo_item = S.item; snprintf(S.undo_stamp, sizeof S.undo_stamp, "%s", stamp);
-    {   int u; if (S.nundo == 64) { memmove(&S.undo[0], &S.undo[1], sizeof S.undo[0] * 63); S.nundo--; }
-        u = S.nundo++; S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON; }
+    {   int u = UNDO_PUSH(S.undo, S.nundo); S.undo[u].kind = 1; S.undo[u].item = S.item; memcpy(S.undo[u].had, S.undo_had, sizeof S.undo_had); snprintf(S.undo[u].stamp, sizeof S.undo[u].stamp, "%s", stamp); S.undo[u].seq = ++S.useq; S.undo[u].set = INBOX_ON; }
     S.nkeeps++;
     if (ok) status("Kept %s seed %u as %03d's new picture (%s%s)%s.", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "", ixnote);
     else status("Keep failed for part of it: %s", vlog_last());
