@@ -833,6 +833,207 @@ static void st_place(const ShrinkOpt *o, float *const rs[4], const unsigned char
     }
 }
 
+/* ---------------------------------------------------------------- the stages after the shrink, on the sprite itself:
+   shrink() runs them in this order on one Post (the sprite, its scratch masks, the palette) */
+typedef struct {
+    const ShrinkOpt *o; ShrinkCtx *cx; const unsigned char *orig; int ow, oh;   /* the settings, the job, the original */
+    unsigned char *out; int W, H;                  /* the sprite */
+    unsigned char *on, *m2;                        /* scratch masks, W x H, each stage fills them before it reads them */
+    int (*pal)[3]; int np, usepal;                 /* 6: the palette, its size, whether colours snap to it */
+    int outl;                                      /* the outline (O_AUTO decided) */
+} Post;
+static void st_pinholes(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    unsigned char *on = P->on; int i, x, y, c, it;
+    /* 5. pinholes */
+    for (it = 0; it < o->pinholes; it++) {
+        for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int s[3] = { 0, 0, 0 }, k = 0, v, u, d;
+            static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            if (on[y * W + x] || nb4(on, W, H, x, y) < 3) continue;
+            for (d = 0; d < 4; d++) {
+                v = y + D[d][0]; u = x + D[d][1];
+                if (v < 0 || v >= H || u < 0 || u >= W || !on[v * W + u]) continue;
+                for (c = 0; c < 3; c++) s[c] += out[((size_t)v * W + u) * 4 + c];
+                k++;
+            }
+            for (c = 0; c < 3; c++) out[((size_t)y * W + x) * 4 + c] = (unsigned char)(int)((double)s[c] / k);
+            out[((size_t)y * W + x) * 4 + 3] = 255;
+        }
+    }
+}
+static void st_palette(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    const unsigned char *orig = P->orig; int ow = P->ow, oh = P->oh; ShrinkCtx *cx = P->cx; int (*pal)[3] = P->pal, np = 0, ninner = 0, usepal, i;
+    /* 6. colours: the palette (the original's own, sorted as numpy's unique; black left out when 2+ others) */
+    for (i = 0; i < ow * oh; i++) if (orig[i * 4 + 3] >= 128) {
+        int r = orig[i * 4], g = orig[i * 4 + 1], b = orig[i * 4 + 2], j;
+        for (j = 0; j < np; j++) if (pal[j][0] == r && pal[j][1] == g && pal[j][2] == b) break;
+        if (j == np) { pal[np][0] = r; pal[np][1] = g; pal[np][2] = b; np++; }
+    }
+    qsort(pal, (size_t)np, sizeof pal[0], cmp_rgb);
+    for (i = 0; i < np; i++) ninner += pal[i][0] + pal[i][1] + pal[i][2] > 0;
+    if (ninner >= 2) { int j = 0; for (i = 0; i < np; i++) if (pal[i][0] + pal[i][1] + pal[i][2] > 0) { pal[j][0] = pal[i][0]; pal[j][1] = pal[i][1]; pal[j][2] = pal[i][2]; j++; } np = j; }
+    if (o->colours == C_SHADES) {         /* each colour also at 70% and 130% */
+        int base = np, j, q;
+        for (i = 0; i < base; i++) for (q = 0; q < 2; q++) {
+            double f = q ? 1.3 : 0.7; int r = clamp8(pal[i][0] * f), g = clamp8(pal[i][1] * f), b = clamp8(pal[i][2] * f);
+            for (j = 0; j < np; j++) if (pal[j][0] == r && pal[j][1] == g && pal[j][2] == b) break;
+            if (j == np) { pal[np][0] = r; pal[np][1] = g; pal[np][2] = b; np++; }
+        }
+    }
+    if (o->colours == C_KMEANS) np = kmeans(out, W, H, o->ncol, pal, o->dist, o->kmpp);
+    if (o->colours == C_WU) np = wu(out, W, H, o->ncol, pal);
+    if (o->colours == C_PALETTE)          /* this job's own palette (ShrinkCtx) */
+        for (np = 0; np < cx->npal; np++) { pal[np][0] = cx->pal[np * 3]; pal[np][1] = cx->pal[np * 3 + 1]; pal[np][2] = cx->pal[np * 3 + 2]; }
+    if (o->colours == C_MEDIANCUT) np = mediancut(out, W, H, o->ncol, pal);
+    usepal = o->colours == C_ORIGINAL || o->colours == C_SHADES || o->colours == C_KMEANS || o->colours == C_MEDIANCUT || o->colours == C_WU || (o->colours == C_PALETTE && np > 0);
+    P->np = np; P->usepal = usepal;
+}
+static void st_colours(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    int (*pal)[3] = P->pal, np = P->np, usepal = P->usepal, i, x, y, c;
+    if (np && usepal && o->regions && !o->dither) {
+        /* by region: patches of like colour (Lab within 12 of the patch's first pixel, 4-connected) each take the
+           palette colour most of their pixels are nearest to (Lab) */
+        int *rg = xm(sizeof(int) * (size_t)W * H), *q = xm(sizeof(int) * (size_t)W * H), *vote = xm(sizeof(int) * (size_t)np), nr = 0, j;
+        double (*L)[3] = xm(sizeof(double[3]) * (size_t)W * H), (*plab)[3] = xm(sizeof(double[3]) * (size_t)np);
+        for (j = 0; j < np; j++) lab(pal[j][0], pal[j][1], pal[j][2], plab[j]);
+        for (i = 0; i < W * H; i++) {
+            unsigned char *p = out + (size_t)i * 4; rg[i] = -1;
+            if (p[3] < 128) continue;
+            if (o->black && p[0] < o->black && p[1] < o->black && p[2] < o->black) { p[0] = p[1] = p[2] = 0; rg[i] = -2; continue; }
+            lab(p[0], p[1], p[2], L[i]);
+        }
+        for (i = 0; i < W * H; i++) if (rg[i] == -1 && out[(size_t)i * 4 + 3] >= 128) {
+            int qh = 0, qt = 0, best = 0, k2, d2; static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+            memset(vote, 0, sizeof(int) * (size_t)np);
+            rg[i] = nr; q[qt++] = i;
+            while (qh < qt) {
+                int k = q[qh++], kx = k % W, ky = k / W; double bd = 1e300;
+                for (j = 0; j < np; j++) { double e = (L[k][0] - plab[j][0]) * (L[k][0] - plab[j][0]) + (L[k][1] - plab[j][1]) * (L[k][1] - plab[j][1]) + (L[k][2] - plab[j][2]) * (L[k][2] - plab[j][2]); if (e < bd) { bd = e; best = j; } }
+                vote[best]++;
+                for (d2 = 0; d2 < 4; d2++) { int xx = kx + D[d2][0], yy = ky + D[d2][1], kk = yy * W + xx; double e;
+                    if (xx < 0 || yy < 0 || xx >= W || yy >= H || rg[kk] != -1 || out[(size_t)kk * 4 + 3] < 128) continue;
+                    e = (L[kk][0] - L[i][0]) * (L[kk][0] - L[i][0]) + (L[kk][1] - L[i][1]) * (L[kk][1] - L[i][1]) + (L[kk][2] - L[i][2]) * (L[kk][2] - L[i][2]);
+                    if (e < 144) { rg[kk] = nr; q[qt++] = kk; } }
+            }
+            for (j = 1, best = 0; j < np; j++) if (vote[j] > vote[best]) best = j;
+            for (k2 = 0; k2 < qt; k2++) { unsigned char *p = out + (size_t)q[k2] * 4; p[0] = (unsigned char)pal[best][0]; p[1] = (unsigned char)pal[best][1]; p[2] = (unsigned char)pal[best][2]; }
+            nr++;
+        }
+        free(rg); free(q); free(vote); free(L); free(plab);
+    } else if (np) {
+        double (*pl)[3] = xm(sizeof(double[3]) * (size_t)np), (*plab)[3] = xm(sizeof(double[3]) * (size_t)np);
+        float *err = xm(sizeof(float) * 3 * (size_t)W * H); static const int bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+        int dith = usepal ? o->dither : DI_NONE;
+        memset(err, 0, sizeof(float) * 3 * (size_t)W * H);
+        for (i = 0; i < np; i++) { for (c = 0; c < 3; c++) pl[i][c] = pal[i][c]; lab(pl[i][0], pl[i][1], pl[i][2], plab[i]); }
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int k = y * W + x, best = 0, j; unsigned char *p = out + (size_t)k * 4; double v[3], bd = -1, vl[3] = { 0, 0, 0 }, e[3];
+            if (p[3] < 128) continue;
+            for (c = 0; c < 3; c++) v[c] = p[c] + err[k * 3 + c];
+            if (dith == DI_BAYER) for (c = 0; c < 3; c++) v[c] += (bayer[(y & 3) * 4 + (x & 3)] / 16.0 - 0.5) * o->dither_amt * 0.64;
+            if (o->dist == D_LAB) lab(v[0], v[1], v[2], vl);
+            for (j = 0; j < np; j++) {
+                double d = o->dist == D_RGB && !dith ? (double)(long)((p[0] - pal[j][0]) * (p[0] - pal[j][0]) + (p[1] - pal[j][1]) * (p[1] - pal[j][1]) + (p[2] - pal[j][2]) * (p[2] - pal[j][2]))
+                                                     : cdist(o->dist, v, pl[j], vl, plab[j]);
+                if (bd < 0 || d < bd) { bd = d; best = j; }
+            }
+            if (o->black && v[0] < o->black && v[1] < o->black && v[2] < o->black) { p[0] = p[1] = p[2] = 0; }
+            else if (usepal || (o->colours == C_OWN && o->pink && p[0] - p[1] > o->pink && p[2] - p[1] > o->pink)) {
+                p[0] = (unsigned char)pal[best][0]; p[1] = (unsigned char)pal[best][1]; p[2] = (unsigned char)pal[best][2];
+            }
+            if (dith == DI_FLOYD || dith == DI_ATKINSON) {
+                double s = o->dither_amt / 100.0;
+                for (c = 0; c < 3; c++) e[c] = (v[c] - p[c]) * s;
+                #define ADD(dx, dy, f) do { int xx = x + (dx), yy = y + (dy); if (xx >= 0 && xx < W && yy < H) for (c = 0; c < 3; c++) err[(yy * W + xx) * 3 + c] += (float)(e[c] * (f)); } while (0)
+                if (dith == DI_FLOYD) { ADD(1, 0, 7 / 16.0); ADD(-1, 1, 3 / 16.0); ADD(0, 1, 5 / 16.0); ADD(1, 1, 1 / 16.0); }
+                else { ADD(1, 0, 1 / 8.0); ADD(2, 0, 1 / 8.0); ADD(-1, 1, 1 / 8.0); ADD(0, 1, 1 / 8.0); ADD(1, 1, 1 / 8.0); ADD(0, 2, 1 / 8.0); }
+                #undef ADD
+            }
+        }
+        free(pl); free(plab); free(err);
+    } else if (o->black) for (i = 0; i < W * H; i++) { unsigned char *p = out + (size_t)i * 4; if (p[3] >= 128 && p[0] < o->black && p[1] < o->black && p[2] < o->black) p[0] = p[1] = p[2] = 0; }
+}
+static void st_peel(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    unsigned char *on = P->on, *m2 = P->m2; int x, y, it;
+    /* 7. the model's own dark rim peeled */
+    for (it = 0; it < o->peel; it++) {
+        int any = 0;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int k = y * W + x; on[k] = out[k * 4 + 3] > 127; m2[k] = !on[k] || x == 0 || y == 0 || x == W - 1 || y == H - 1; }
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int k = y * W + x; unsigned char *p = out + (size_t)k * 4;
+            if (on[k] && nb4(m2, W, H, x, y) > 0 && !p[0] && !p[1] && !p[2]) { p[0] = p[1] = p[2] = p[3] = 0; any = 1; }
+        }
+        if (!any) break;
+    }
+}
+static void st_edgestray(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    int x, y;
+    /* 8. stray edge pixels (B7; a rule from a Russian write-up of model sprites, Habr 2026): a covered pixel with 6 or
+       more of its 8 neighbours empty (or outside) is a speck on the edge, not part of the shape: it goes */
+    if (o->edgestray) {
+        unsigned char *cp = xm((size_t)W * H * 4); int gone = 0; memcpy(cp, out, (size_t)W * H * 4);
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int u, v, empty = 0;
+            if (cp[((size_t)y * W + x) * 4 + 3] < 128) continue;
+            for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) { int xx = x + u, yy = y + v;
+                if (u || v) empty += xx < 0 || yy < 0 || xx >= W || yy >= H || cp[((size_t)yy * W + xx) * 4 + 3] < 128; }
+            if (empty >= 6) { memset(out + ((size_t)y * W + x) * 4, 0, 4); gone++; }
+        }
+        free(cp); (void)gone;
+    }
+}
+static void st_orphans(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    int x, y;
+    /* 8a. lone pixels: one that shares its colour with none of its 8 neighbours takes the commonest among them (3+) */
+    if (o->orphans) {
+        unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            const unsigned char *p = cp + ((size_t)y * W + x) * 4; int u, v, same = 0, bestn = 0, bi = -1, cand[8], nc = 0, q;
+            if (p[3] < 128) continue;
+            for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) {
+                int xx = x + u, yy = y + v; const unsigned char *t;
+                if ((!u && !v) || xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+                t = cp + ((size_t)yy * W + xx) * 4; if (t[3] < 128) continue;
+                if (!memcmp(t, p, 3)) same++; else cand[nc++] = yy * W + xx;
+            }
+            if (same) continue;
+            for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+            if (bi >= 0 && bestn >= 3) memcpy(out + ((size_t)y * W + x) * 4, cp + (size_t)bi * 4, 3);
+        }
+        free(cp);
+    }
+}
+static void st_edge(Post *P) {
+    const ShrinkOpt *o = P->o; unsigned char *out = P->out; int W = P->W, H = P->H;
+    unsigned char *on = P->on; int outl = P->outl, i, x, y, it;
+    /* 8c. without an outline, a smooth edge if wanted: whole pixels only. A clear pixel with 5+ of its 8
+       neighbours filled is filled (the commonest of them); a filled edge pixel with 2 or fewer is cleared */
+    if (outl == O_NONE && o->edge) for (it = 0; it < 2; it++) {
+        unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
+        for (i = 0; i < W * H; i++) on[i] = cp[i * 4 + 3] > 127;
+        for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+            int k = y * W + x, u, v, cnt = 0, cand[8], nc = 0, q, bestn = 0, bi = -1;
+            for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) {
+                int xx = x + u, yy = y + v;
+                if ((!u && !v) || xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
+                cnt++; cand[nc++] = yy * W + xx;
+            }
+            if (!on[k] && cnt >= 5) {
+                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
+                memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 4);
+            } else if (on[k] && cnt <= 2) memset(out + (size_t)k * 4, 0, 4);
+        }
+        free(cp);
+    }
+}
+
 int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out) {
     int W, H, i, x, y, c, cx0, cy0, cx1, cy1, cw, chh, bx0, by0, bx1, by1, lin, it;
     unsigned char *cut, *crop, *sil; float *pl[4], *rs[4]; Fit f; ShrinkCtx own;
@@ -856,169 +1057,15 @@ int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsign
     free(sil);
     {
         unsigned char *on = xm((size_t)W * H), *m2 = xm((size_t)W * H);
-        int (*pal)[3] = xm(sizeof(int[3]) * (size_t)(ow * oh * 3 + 64)), np = 0, ninner = 0, usepal, outl = o->outline == O_AUTO ? (orig_outlined(orig, ow, oh) ? O_BLACK4 : O_NONE) : o->outline;
-        /* 5. pinholes */
-        for (it = 0; it < o->pinholes; it++) {
-            for (i = 0; i < W * H; i++) on[i] = out[i * 4 + 3] > 127;
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int s[3] = { 0, 0, 0 }, k = 0, v, u, d;
-                static const int D[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
-                if (on[y * W + x] || nb4(on, W, H, x, y) < 3) continue;
-                for (d = 0; d < 4; d++) {
-                    v = y + D[d][0]; u = x + D[d][1];
-                    if (v < 0 || v >= H || u < 0 || u >= W || !on[v * W + u]) continue;
-                    for (c = 0; c < 3; c++) s[c] += out[((size_t)v * W + u) * 4 + c];
-                    k++;
-                }
-                for (c = 0; c < 3; c++) out[((size_t)y * W + x) * 4 + c] = (unsigned char)(int)((double)s[c] / k);
-                out[((size_t)y * W + x) * 4 + 3] = 255;
-            }
-        }
-        /* 6. colours: the palette (the original's own, sorted as numpy's unique; black left out when 2+ others) */
-        for (i = 0; i < ow * oh; i++) if (orig[i * 4 + 3] >= 128) {
-            int r = orig[i * 4], g = orig[i * 4 + 1], b = orig[i * 4 + 2], j;
-            for (j = 0; j < np; j++) if (pal[j][0] == r && pal[j][1] == g && pal[j][2] == b) break;
-            if (j == np) { pal[np][0] = r; pal[np][1] = g; pal[np][2] = b; np++; }
-        }
-        qsort(pal, (size_t)np, sizeof pal[0], cmp_rgb);
-        for (i = 0; i < np; i++) ninner += pal[i][0] + pal[i][1] + pal[i][2] > 0;
-        if (ninner >= 2) { int j = 0; for (i = 0; i < np; i++) if (pal[i][0] + pal[i][1] + pal[i][2] > 0) { pal[j][0] = pal[i][0]; pal[j][1] = pal[i][1]; pal[j][2] = pal[i][2]; j++; } np = j; }
-        if (o->colours == C_SHADES) {         /* each colour also at 70% and 130% */
-            int base = np, j, q;
-            for (i = 0; i < base; i++) for (q = 0; q < 2; q++) {
-                double f = q ? 1.3 : 0.7; int r = clamp8(pal[i][0] * f), g = clamp8(pal[i][1] * f), b = clamp8(pal[i][2] * f);
-                for (j = 0; j < np; j++) if (pal[j][0] == r && pal[j][1] == g && pal[j][2] == b) break;
-                if (j == np) { pal[np][0] = r; pal[np][1] = g; pal[np][2] = b; np++; }
-            }
-        }
-        if (o->colours == C_KMEANS) np = kmeans(out, W, H, o->ncol, pal, o->dist, o->kmpp);
-        if (o->colours == C_WU) np = wu(out, W, H, o->ncol, pal);
-        if (o->colours == C_PALETTE)          /* this job's own palette (ShrinkCtx) */
-            for (np = 0; np < cx->npal; np++) { pal[np][0] = cx->pal[np * 3]; pal[np][1] = cx->pal[np * 3 + 1]; pal[np][2] = cx->pal[np * 3 + 2]; }
-        if (o->colours == C_MEDIANCUT) np = mediancut(out, W, H, o->ncol, pal);
-        usepal = o->colours == C_ORIGINAL || o->colours == C_SHADES || o->colours == C_KMEANS || o->colours == C_MEDIANCUT || o->colours == C_WU || (o->colours == C_PALETTE && np > 0);
-        if (np && usepal && o->regions && !o->dither) {
-            /* by region: patches of like colour (Lab within 12 of the patch's first pixel, 4-connected) each take the
-               palette colour most of their pixels are nearest to (Lab) */
-            int *rg = xm(sizeof(int) * (size_t)W * H), *q = xm(sizeof(int) * (size_t)W * H), *vote = xm(sizeof(int) * (size_t)np), nr = 0, j;
-            double (*L)[3] = xm(sizeof(double[3]) * (size_t)W * H), (*plab)[3] = xm(sizeof(double[3]) * (size_t)np);
-            for (j = 0; j < np; j++) lab(pal[j][0], pal[j][1], pal[j][2], plab[j]);
-            for (i = 0; i < W * H; i++) {
-                unsigned char *p = out + (size_t)i * 4; rg[i] = -1;
-                if (p[3] < 128) continue;
-                if (o->black && p[0] < o->black && p[1] < o->black && p[2] < o->black) { p[0] = p[1] = p[2] = 0; rg[i] = -2; continue; }
-                lab(p[0], p[1], p[2], L[i]);
-            }
-            for (i = 0; i < W * H; i++) if (rg[i] == -1 && out[(size_t)i * 4 + 3] >= 128) {
-                int qh = 0, qt = 0, best = 0, k2, d2; static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
-                memset(vote, 0, sizeof(int) * (size_t)np);
-                rg[i] = nr; q[qt++] = i;
-                while (qh < qt) {
-                    int k = q[qh++], kx = k % W, ky = k / W; double bd = 1e300;
-                    for (j = 0; j < np; j++) { double e = (L[k][0] - plab[j][0]) * (L[k][0] - plab[j][0]) + (L[k][1] - plab[j][1]) * (L[k][1] - plab[j][1]) + (L[k][2] - plab[j][2]) * (L[k][2] - plab[j][2]); if (e < bd) { bd = e; best = j; } }
-                    vote[best]++;
-                    for (d2 = 0; d2 < 4; d2++) { int xx = kx + D[d2][0], yy = ky + D[d2][1], kk = yy * W + xx; double e;
-                        if (xx < 0 || yy < 0 || xx >= W || yy >= H || rg[kk] != -1 || out[(size_t)kk * 4 + 3] < 128) continue;
-                        e = (L[kk][0] - L[i][0]) * (L[kk][0] - L[i][0]) + (L[kk][1] - L[i][1]) * (L[kk][1] - L[i][1]) + (L[kk][2] - L[i][2]) * (L[kk][2] - L[i][2]);
-                        if (e < 144) { rg[kk] = nr; q[qt++] = kk; } }
-                }
-                for (j = 1, best = 0; j < np; j++) if (vote[j] > vote[best]) best = j;
-                for (k2 = 0; k2 < qt; k2++) { unsigned char *p = out + (size_t)q[k2] * 4; p[0] = (unsigned char)pal[best][0]; p[1] = (unsigned char)pal[best][1]; p[2] = (unsigned char)pal[best][2]; }
-                nr++;
-            }
-            free(rg); free(q); free(vote); free(L); free(plab);
-        } else if (np) {
-            double (*pl)[3] = xm(sizeof(double[3]) * (size_t)np), (*plab)[3] = xm(sizeof(double[3]) * (size_t)np);
-            float *err = xm(sizeof(float) * 3 * (size_t)W * H); static const int bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-            int dith = usepal ? o->dither : DI_NONE;
-            memset(err, 0, sizeof(float) * 3 * (size_t)W * H);
-            for (i = 0; i < np; i++) { for (c = 0; c < 3; c++) pl[i][c] = pal[i][c]; lab(pl[i][0], pl[i][1], pl[i][2], plab[i]); }
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int k = y * W + x, best = 0, j; unsigned char *p = out + (size_t)k * 4; double v[3], bd = -1, vl[3] = { 0, 0, 0 }, e[3];
-                if (p[3] < 128) continue;
-                for (c = 0; c < 3; c++) v[c] = p[c] + err[k * 3 + c];
-                if (dith == DI_BAYER) for (c = 0; c < 3; c++) v[c] += (bayer[(y & 3) * 4 + (x & 3)] / 16.0 - 0.5) * o->dither_amt * 0.64;
-                if (o->dist == D_LAB) lab(v[0], v[1], v[2], vl);
-                for (j = 0; j < np; j++) {
-                    double d = o->dist == D_RGB && !dith ? (double)(long)((p[0] - pal[j][0]) * (p[0] - pal[j][0]) + (p[1] - pal[j][1]) * (p[1] - pal[j][1]) + (p[2] - pal[j][2]) * (p[2] - pal[j][2]))
-                                                         : cdist(o->dist, v, pl[j], vl, plab[j]);
-                    if (bd < 0 || d < bd) { bd = d; best = j; }
-                }
-                if (o->black && v[0] < o->black && v[1] < o->black && v[2] < o->black) { p[0] = p[1] = p[2] = 0; }
-                else if (usepal || (o->colours == C_OWN && o->pink && p[0] - p[1] > o->pink && p[2] - p[1] > o->pink)) {
-                    p[0] = (unsigned char)pal[best][0]; p[1] = (unsigned char)pal[best][1]; p[2] = (unsigned char)pal[best][2];
-                }
-                if (dith == DI_FLOYD || dith == DI_ATKINSON) {
-                    double s = o->dither_amt / 100.0;
-                    for (c = 0; c < 3; c++) e[c] = (v[c] - p[c]) * s;
-                    #define ADD(dx, dy, f) do { int xx = x + (dx), yy = y + (dy); if (xx >= 0 && xx < W && yy < H) for (c = 0; c < 3; c++) err[(yy * W + xx) * 3 + c] += (float)(e[c] * (f)); } while (0)
-                    if (dith == DI_FLOYD) { ADD(1, 0, 7 / 16.0); ADD(-1, 1, 3 / 16.0); ADD(0, 1, 5 / 16.0); ADD(1, 1, 1 / 16.0); }
-                    else { ADD(1, 0, 1 / 8.0); ADD(2, 0, 1 / 8.0); ADD(-1, 1, 1 / 8.0); ADD(0, 1, 1 / 8.0); ADD(1, 1, 1 / 8.0); ADD(0, 2, 1 / 8.0); }
-                    #undef ADD
-                }
-            }
-            free(pl); free(plab); free(err);
-        } else if (o->black) for (i = 0; i < W * H; i++) { unsigned char *p = out + (size_t)i * 4; if (p[3] >= 128 && p[0] < o->black && p[1] < o->black && p[2] < o->black) p[0] = p[1] = p[2] = 0; }
-        /* 7. the model's own dark rim peeled */
-        for (it = 0; it < o->peel; it++) {
-            int any = 0;
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) { int k = y * W + x; on[k] = out[k * 4 + 3] > 127; m2[k] = !on[k] || x == 0 || y == 0 || x == W - 1 || y == H - 1; }
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int k = y * W + x; unsigned char *p = out + (size_t)k * 4;
-                if (on[k] && nb4(m2, W, H, x, y) > 0 && !p[0] && !p[1] && !p[2]) { p[0] = p[1] = p[2] = p[3] = 0; any = 1; }
-            }
-            if (!any) break;
-        }
-        /* 8. stray edge pixels (B7; a rule from a Russian write-up of model sprites, Habr 2026): a covered pixel with 6 or
-           more of its 8 neighbours empty (or outside) is a speck on the edge, not part of the shape: it goes */
-        if (o->edgestray) {
-            unsigned char *cp = xm((size_t)W * H * 4); int gone = 0; memcpy(cp, out, (size_t)W * H * 4);
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int u, v, empty = 0;
-                if (cp[((size_t)y * W + x) * 4 + 3] < 128) continue;
-                for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) { int xx = x + u, yy = y + v;
-                    if (u || v) empty += xx < 0 || yy < 0 || xx >= W || yy >= H || cp[((size_t)yy * W + xx) * 4 + 3] < 128; }
-                if (empty >= 6) { memset(out + ((size_t)y * W + x) * 4, 0, 4); gone++; }
-            }
-            free(cp); (void)gone;
-        }
-        /* 8a. lone pixels: one that shares its colour with none of its 8 neighbours takes the commonest among them (3+) */
-        if (o->orphans) {
-            unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                const unsigned char *p = cp + ((size_t)y * W + x) * 4; int u, v, same = 0, bestn = 0, bi = -1, cand[8], nc = 0, q;
-                if (p[3] < 128) continue;
-                for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) {
-                    int xx = x + u, yy = y + v; const unsigned char *t;
-                    if ((!u && !v) || xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
-                    t = cp + ((size_t)yy * W + xx) * 4; if (t[3] < 128) continue;
-                    if (!memcmp(t, p, 3)) same++; else cand[nc++] = yy * W + xx;
-                }
-                if (same) continue;
-                for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
-                if (bi >= 0 && bestn >= 3) memcpy(out + ((size_t)y * W + x) * 4, cp + (size_t)bi * 4, 3);
-            }
-            free(cp);
-        }
-        /* 8c. without an outline, a smooth edge if wanted: whole pixels only. A clear pixel with 5+ of its 8
-           neighbours filled is filled (the commonest of them); a filled edge pixel with 2 or fewer is cleared */
-        if (outl == O_NONE && o->edge) for (it = 0; it < 2; it++) {
-            unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
-            for (i = 0; i < W * H; i++) on[i] = cp[i * 4 + 3] > 127;
-            for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
-                int k = y * W + x, u, v, cnt = 0, cand[8], nc = 0, q, bestn = 0, bi = -1;
-                for (v = -1; v <= 1; v++) for (u = -1; u <= 1; u++) {
-                    int xx = x + u, yy = y + v;
-                    if ((!u && !v) || xx < 0 || yy < 0 || xx >= W || yy >= H || !on[yy * W + xx]) continue;
-                    cnt++; cand[nc++] = yy * W + xx;
-                }
-                if (!on[k] && cnt >= 5) {
-                    for (q = 0; q < nc; q++) { int r = 0, s2; for (s2 = 0; s2 < nc; s2++) r += !memcmp(cp + (size_t)cand[q] * 4, cp + (size_t)cand[s2] * 4, 3); if (r > bestn) { bestn = r; bi = cand[q]; } }
-                    memcpy(out + (size_t)k * 4, cp + (size_t)bi * 4, 4);
-                } else if (on[k] && cnt <= 2) memset(out + (size_t)k * 4, 0, 4);
-            }
-            free(cp);
-        }
+        int (*pal)[3] = xm(sizeof(int[3]) * (size_t)(ow * oh * 3 + 64)), outl = o->outline == O_AUTO ? (orig_outlined(orig, ow, oh) ? O_BLACK4 : O_NONE) : o->outline;
+        Post P; P.o = o; P.cx = cx; P.orig = orig; P.ow = ow; P.oh = oh; P.out = out; P.W = W; P.H = H; P.on = on; P.m2 = m2; P.pal = pal; P.np = 0; P.usepal = 0; P.outl = outl;
+        st_pinholes(&P);
+        st_palette(&P);
+        st_colours(&P);
+        st_peel(&P);
+        st_edgestray(&P);
+        st_orphans(&P);
+        st_edge(&P);
         /* 9. the outline, othick rings (the rings after the first take the colour of the ring inside them) */
         if (outl != O_NONE) for (int ring = 0; ring < (o->othick < 1 ? 1 : o->othick); ring++) {
             unsigned char *cp = xm((size_t)W * H * 4); memcpy(cp, out, (size_t)W * H * 4);
