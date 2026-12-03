@@ -265,6 +265,22 @@ def t_switch():
     report("undo after switching back works in its own set", os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read() and tree(g) == g0)
 
 
+def t_keys():
+    """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
+    pressed through the window (Q) does what the list says"""
+    T = seeded("keys")
+    log = run(T, ["4", "--keys-open", "--key", "81"])
+    line = ([l.split("key list: ", 1)[1] for l in log.splitlines() if "[selftest] key list: " in l] or [""])[-1]
+    want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
+            "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
+            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "C: write", "F1..F12: presets")
+    missing = [w for w in want if w not in line]
+    q = os.path.join(T, "pick-selftest", "queue.txt")
+    queued = os.path.exists(q) and "4" in open(q).read().split()
+    report("key list made from the key table; Q through the window queues", line != "" and not missing and queued and os.path.exists(os.path.join(T, "shot.bmp")),
+           "missing %s" % missing if missing else "queued %s" % queued)
+
+
 def t_half_copied():
     """a picture or licence still being copied waits (it is taken once complete); an old broken one is refused"""
     T = folder("half"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
@@ -311,7 +327,7 @@ def t_unit():
     lines = r.stdout.strip().splitlines()
     for l in lines:
         if l.startswith("FAIL"): print("      ", l)
-    report("--unitcheck (licence table, indexed PNG, token hosts, settings, pick.ini)", r.returncode == 0 and lines and lines[-1].endswith(" 0 failed"), lines[-1] if lines else "no output")
+    report("--unitcheck (licence table, indexed PNG, token hosts, settings, pick.ini, keys)", r.returncode == 0 and lines and lines[-1].endswith(" 0 failed"), lines[-1] if lines else "no output")
 
 
 def t_golden():
@@ -391,7 +407,7 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
-CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+CHECKS = {"keys": t_keys, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 

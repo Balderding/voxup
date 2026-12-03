@@ -18,12 +18,14 @@ run:    python -E -P tests\run_all.py --exe work\voxup-test.exe --work work\test
 
 It exits 0 when every check passed; each check prints PASS, FAIL or SKIP.
 
-`--unitcheck` checks five things:
+`--unitcheck` checks six things:
 - the licence lock against the table;
 - the indexed PNG round trip and its fallbacks;
 - the Hugging Face token's hosts;
 - every shrink setting's set, get and clamp;
-- the pick.ini round trip.
+- the pick.ini round trip;
+- the key table: every entry has a handler, no key twice, every key taken comes from the table, and the shown key list
+  (read back from its text) names each entry once.
 
 `licences.txt` is the licence lock's table: `take|LICENCE` or `refuse|LICENCE`, one per line. Fields after the
 second are free for other tools that share it.
@@ -33,9 +35,10 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 
 | Check | What it proves |
 |---|---|
+| keys | the key list (`--keys-open`) names every kind of key, Ctrl combos included; Q pressed through the window queues the item |
 | churn | a keep, then 70 setting changes, then 71 Ctrl+Z: the keep is still undone (setting changes have their own stack) |
 | plain | (with `--llvm-env ENV.cmd`) `build.cmd` without `sd`, the ComfyUI-only build, compiles with no warning |
-| unit | `voxup --unitcheck tests\licences.txt` checks five things (below) |
+| unit | `voxup --unitcheck tests\licences.txt` checks six things (above) |
 | golden | `voxup --goldencheck MANIFEST` (with `--golden`): a frozen corpus through the start set, every preset, outline 5, the EGA palette and more, against the sprites' pixel hashes as made once |
 | poll | the inbox's 2 s poll stays under 1 ms with 500 entries (imported.txt cached) |
 | half | a half-copied picture or licence waits and is taken once complete; an old broken one is refused |

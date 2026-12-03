@@ -388,8 +388,9 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             nk_label_colored(ctx, S.keys_open ? "- Keys (click to fold)" : S.ing >= 420 ? "+ Keys: Space draws, Enter keeps, Esc stops (click for all)" : "+ Keys (click)", NK_TEXT_LEFT, DIM);
             if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, kb, nk_true)) S.keys_open = !S.keys_open;
             if (S.keys_open) {
-                nk_ext_wrap_label(ctx, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   N: throw out, no new one (next)   Space / Ctrl+Enter: draw   Esc: stop", DIM, S.ing);
-                nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets   C: write the inbox set's CREDITS.txt", DIM, S.ing);
+                char kl[1200]; key_list(kl, sizeof kl);     /* made from the key table hotkey() uses (pick/actions.c) */
+                nk_ext_wrap_label(ctx, "Mouse: click looks at a picture   double-click keeps it   right-click draws that one again", DIM, S.ing);
+                nk_ext_wrap_label(ctx, kl, DIM, S.ing);
             }
         }
         for (r = 0; R && r * S.per < R->n; r++) {

@@ -90,6 +90,42 @@ static int unitcheck_cli(int argc, char **argv) {
         uc(!bad, "pick.ini: every shrink setting and the window's settings come back");
         snprintf(p, sizeof p, "%s\\pick.ini", tmp); DeleteFileA(p); snprintf(p, sizeof p, "%s\\x.LICENSE.txt", tmp); DeleteFileA(p); RemoveDirectoryA(tmp);   /* its own temp files */
         snprintf(WORK, MAX_PATH, "%s", was); }
+    /* the key table (item 12): every entry has a handler and a name, no key twice, and the shown list (read back
+       from its text, not from the table) names every entry once and nothing else; only Ctrl+Enter and Esc are taken
+       while a text box is typed in */
+    {   static char kl[2000], seen[NKEYS]; char *p = kl, *e; int bad = 0, typing = 0, unknown = 0, taken = 0, vk, md, j;
+        for (i = 0; i < NKEYS; i++) {
+            if (!KEYS[i].fn || !KEYS[i].name || !KEYS[i].name[0] || !KEYS[i].say || !KEYS[i].say[0]) { bad++; uc(0, "keys: entry %d (%s) has no handler or no words", i, KEYS[i].name ? KEYS[i].name : "?"); }
+            for (j = 0; j < i; j++) if (KEYS[j].vk == KEYS[i].vk && KEYS[j].mods == KEYS[i].mods) { bad++; uc(0, "keys: %s and %s are the same key", KEYS[j].name, KEYS[i].name); }
+            typing += (KEYS[i].flags & K_TYPING) != 0;
+        }
+        for (vk = 1; vk < 256; vk++) for (md = 0; md < 4; md++) for (j = 0; j < 2; j++) {   /* every key the window can get, typing or not */
+            const KeyDef *d = key_find(vk, md, j);
+            if (!d) continue;
+            taken++;
+            if (d < KEYS || d >= KEYS + NKEYS || d->vk != vk || d->mods != md || !d->fn) { bad++; uc(0, "keys: key %d (mods %d) is taken outside the table", vk, md); }
+        }
+        key_list(kl, sizeof kl); memset(seen, 0, sizeof seen);
+        for (;;) {        /* "names: words" parts, three spaces apart; names "A / B" or a run "A..B" */
+            char part[200], *colon, *nm, *nv = NULL; int a = -1, b = -1;
+            e = strstr(p, "   "); snprintf(part, sizeof part, "%.*s", e ? (int)(e - p) : (int)strlen(p), p);
+            colon = strstr(part, ": "); if (!colon) { unknown++; uc(0, "keys: list part \"%s\" has no \": \"", part); break; }
+            *colon = 0;
+            if ((nm = strstr(part, "..")) && nm != part) {
+                *nm = 0; for (i = 0; i < NKEYS; i++) { if (!strcmp(KEYS[i].name, part) && !strcmp(KEYS[i].say, colon + 2)) a = i; if (!strcmp(KEYS[i].name, nm + 2) && !strcmp(KEYS[i].say, colon + 2)) b = i; }
+                if (a < 0 || b < a) { unknown++; uc(0, "keys: the list's run %s..%s is not in the table", part, nm + 2); }
+                else for (i = a; i <= b; i++) seen[i] += !strcmp(KEYS[i].say, colon + 2);
+            } else for (nm = part; nm; nm = nv) {        /* names " / " apart (the / key is a name of its own) */
+                char w[40]; int f = 0;
+                nv = strstr(nm, " / "); snprintf(w, sizeof w, "%.*s", nv ? (int)(nv - nm) : (int)strlen(nm), nm); if (nv) nv += 3;
+                for (i = 0; i < NKEYS; i++) if (!strcmp(KEYS[i].name, w) && !strcmp(KEYS[i].say, colon + 2)) { seen[i]++; f = 1; }
+                if (!f) { unknown++; uc(0, "keys: the list names \"%s: %s\", not in the table", w, colon + 2); }
+            }
+            if (!e) break;
+            p = e + 3;
+        }
+        for (i = 0; i < NKEYS; i++) if (seen[i] != 1) { bad++; uc(0, "keys: %s (%s) is %s in the shown list", KEYS[i].name, KEYS[i].say, seen[i] ? "more than once" : "missing"); }
+        uc(!bad && !unknown && typing == 2, "keys: %d entries, each with a handler, each once in the shown list; %d key+Ctrl/Shift combinations taken, all from the table; %d taken while typing", NKEYS, taken, typing); }
     printf("%d checks, %d failed\n", UC_N, UC_FAIL);
     return UC_FAIL ? 1 : 0;
 }
