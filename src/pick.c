@@ -115,6 +115,13 @@ static int write_all(const char *p, const void *d, size_t n) {
         vlog(VLOG_ERR, "file", "could not put %s in place of %s: %s (%s kept as it was)", t, p, vlog_errno(), p); return 0; }
     return 1;
 }
+/* one entry on top of an undo stack (keeps, setting changes, culls; 64 each): when full the oldest falls off.
+   Returns the new entry's index (MCP review 12-02, item 11: was written out three times) */
+static int undo_push(void *stack, int *n, size_t size, int cap) {
+    if (*n == cap) { memmove(stack, (char *)stack + size, size * (size_t)(cap - 1)); (*n)--; }
+    return (*n)++;
+}
+#define UNDO_PUSH(a, n) undo_push((a), &(n), sizeof (a)[0], (int)(sizeof (a) / sizeof (a)[0]))
 static void append_line(const char *p, const char *line) {
     FILE *f = fopen(p, "ab");
     if (!f) { vlog(VLOG_ERR, "file", "could not add to %s: %s", p, vlog_errno()); return; }

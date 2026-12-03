@@ -36,6 +36,13 @@ static void split_bar(struct nk_context *ctx, int which) {
     else if ((r & NK_EXT_SPLIT_PRESS) && S.fold[which - 1]) fold_set(which - 1, 0);
     else if ((r & NK_EXT_SPLIT_PRESS) && !S.drag) { S.drag = which; S.drag_x = ctx->input.mouse.pos.x; S.drag_w = S.split[which - 1]; S.want[which - 1] = S.drag_w; }
 }
+/* the rows under the picture in the right panel: Undo, "After Keep", "Keep writes an indexed PNG" (MCP review 12-02, item 11:
+   written out twice, with and without a picture chosen; pad = the 20-high row after each, as the no-picture side had it) */
+static void keep_rows(struct nk_context *ctx, int busy, int pad) {
+    if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); if (pad) nk_layout_row_dynamic(ctx, 20, 1); }
+    s_check(ctx, "After Keep: the next new item", &S.auto_next); if (pad) nk_layout_row_dynamic(ctx, 20, 1);
+    { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); if (pad) nk_layout_row_dynamic(ctx, 20, 1); }
+}
 static int gui_frame(struct nk_context *ctx, int W, int H) {
     char lab[700]; int i, busy = S.busy != 0, gw;
     nk_ext_frame(GetTickCount());
@@ -488,14 +495,10 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             }
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The model's drawing", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_draw) nk_image(ctx, nkimg(S.pv_draw, 192, 192));
-            if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); }   /* this session only */
-            s_check(ctx, "After Keep: the next new item", &S.auto_next);
-            { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); }
+            keep_rows(ctx, busy, 0);   /* Undo (this session only), After Keep, indexed PNG */
         } else {
             nk_label_colored(ctx, "Click a picture to choose it (or the arrow keys).", NK_TEXT_LEFT, DIM);
-            if (S.nundo || S.nsundo || S.ncull) { char ub[64]; nk_layout_row_dynamic(ctx, 28, 1); if (button(ctx, undo_what(ub, sizeof ub), 0, !busy)) undo_any(); nk_layout_row_dynamic(ctx, 20, 1); }
-            s_check(ctx, "After Keep: the next new item", &S.auto_next); nk_layout_row_dynamic(ctx, 20, 1);
-            { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); nk_layout_row_dynamic(ctx, 20, 1); }
+            keep_rows(ctx, busy, 1);
             nk_layout_row_dynamic(ctx, 20, 1); nk_label_colored(ctx, "The original", NK_TEXT_LEFT, DIM);
             nk_layout_row_static(ctx, 192, 192, 1); if (S.pv_orig) nk_image(ctx, nkimg(S.pv_orig, 192, 192));
         }
