@@ -234,7 +234,7 @@ static int credit_needed(const char *lic) {    /* 1: CC-BY or OGA-BY (a BY anywh
     return by && (cc || oga);
 }
 static void write_credits(void) {
-    char dir[MAX_PATH], path[MAX_PATH], tmp[MAX_PATH + 8], p[MAX_PATH], lby[400] = "", lfree[400] = ""; Buf by = { 0 }, fr = { 0 }, out = { 0 };
+    char dir[MAX_PATH], path[MAX_PATH], p[MAX_PATH], lby[400] = "", lfree[400] = ""; Buf by = { 0 }, fr = { 0 }, out = { 0 };
     int k, nby = 0, nfree = 0, nmiss = 0;
     if (!INBOX_ON || !N_GAME) {
         status("Write credits is for the inbox set: show it first (Pictures: Inbox). The game's folders never get a CREDITS.txt.");
@@ -277,12 +277,9 @@ static void write_credits(void) {
         if (nfree) buf_add(&out, fr.p, fr.n); else buf_str(&out, "(none)\r\n\r\n");
     }
     free(by.p); free(fr.p);
-    mkdirs(dir); snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    if (!write_all(tmp, out.p, out.n)) { free(out.p); status("CREDITS.txt not written: %s", vlog_last()); return; }     /* write_all logged the path and the reason */
+    mkdirs(dir);
+    if (!write_all(path, out.p, out.n)) { free(out.p); status("CREDITS.txt not written: %s", vlog_last()); return; }     /* write_all goes via CREDITS.txt.tmp and logs the path and the reason */
     free(out.p);
-    if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        vlog(VLOG_ERR, "credits", "could not put %s in place of %s: %s", tmp, path, vlog_errno());
-        status("CREDITS.txt not written: %s", vlog_last()); return; }
     vlog(VLOG_INFO, "credits", "wrote %s: %d needing credit (%s), %d without (%s)%s", path, nby, lby, nfree, lfree, nmiss ? ", some left out (licence unreadable)" : "");
     status("CREDITS.txt written: %d needing credit, %d without (%s)%s", nby, nfree, path, nmiss ? "; some kept ones left out, their licence could not be read (see Problem)" : ".");
 }

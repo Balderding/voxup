@@ -101,12 +101,19 @@ static char *read_all(const char *p, size_t *len) {
     if (n > 0 && fread(b, 1, (size_t)n, f) != (size_t)n) { fclose(f); free(b); return NULL; }
     fclose(f); b[n] = 0; if (len) *len = (size_t)n; return b;
 }
+/* written whole or not at all (MCP review 12-02, item 8): NAME.tmp first, then moved over NAME, so a crash or a power
+   cut mid-write never leaves NAME half written. When anything fails the old NAME stays as it was; a NAME.tmp left
+   behind is replaced by the next write */
 static int write_all(const char *p, const void *d, size_t n) {
-    FILE *f = fopen(p, "wb"); int ok;
-    if (!f) { vlog(VLOG_ERR, "file", "could not write %s: %s", p, vlog_errno()); return 0; }
-    ok = fwrite(d, 1, n, f) == n; ok &= fclose(f) == 0;
-    if (!ok) vlog(VLOG_ERR, "file", "could not write %s: %s", p, vlog_errno());
-    return ok;
+    char t[MAX_PATH + 8]; FILE *f; int ok;
+    snprintf(t, sizeof t, "%s.tmp", p);
+    if (!(f = fopen(t, "wb"))) { vlog(VLOG_ERR, "file", "could not write %s: %s", t, vlog_errno()); return 0; }
+    ok = fwrite(d, 1, n, f) == n; ok &= fflush(f) == 0; ok &= fclose(f) == 0;
+    if (!ok) { vlog(VLOG_ERR, "file", "could not write %s: %s (%s kept as it was)", t, vlog_errno(), p); return 0; }
+    errno = 0;      /* vlog_errno then names the move's own reason */
+    if (!MoveFileExA(t, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        vlog(VLOG_ERR, "file", "could not put %s in place of %s: %s (%s kept as it was)", t, p, vlog_errno(), p); return 0; }
+    return 1;
 }
 static void append_line(const char *p, const char *line) {
     FILE *f = fopen(p, "ab");

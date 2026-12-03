@@ -53,8 +53,10 @@ static int png_indexed(const unsigned char *px, int w, int h, Buf *out, int *nco
 }
 /* the kept picture written as the settings say: indexed when wanted and possible, else RGBA (as before A2) */
 static int keep_write(const char *dst, const unsigned char *px, int rw, int rh, const Buf *ix) {
+    Buf b = { 0 }; int ok;
     if (ix && ix->n) return write_all(dst, ix->p, ix->n);
-    return stbi_write_png(dst, rw, rh, 4, px, rw * 4);
+    if (!stbi_write_png_to_func(png_cb, &b, rw, rh, 4, px, rw * 4) || !b.n) { free(b.p); vlog(VLOG_ERR, "keep", "could not make the PNG for %s", dst); return 0; }
+    ok = write_all(dst, b.p, b.n); free(b.p); return ok;     /* the same bytes stbi_write_png wrote, now via NAME.tmp (item 8) */
 }
 static void keep(void) {
     Buf ix = { 0 }; int ixn = 0; const char *ixnote = "";
