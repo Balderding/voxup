@@ -221,7 +221,7 @@ static void blur3(float *p, int w, int h, int r) {
 }
 
 /* ---------------------------------------------------------------- stage 2: before shrinking (on the cut-out crop) */
-static void before(unsigned char *c, int w, int h, const ShrinkOpt *o, double scale) {
+static void st_before(unsigned char *c, int w, int h, const ShrinkOpt *o, double scale) {
     size_t n = (size_t)w * h, i; int x, y, k;
     if (o->contrast || o->brightness || o->saturation) for (i = 0; i < n; i++) {
         unsigned char *p = c + i * 4; double v[3], Y;
@@ -700,16 +700,11 @@ static int mediancut(const unsigned char *px, int W, int H, int N, int (*pal)[3]
     return nb;
 }
 
-/* ---------------------------------------------------------------- the whole */
-int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out) {
-    int W, H, i, x, y, c, cx0, cy0, cx1, cy1, cw, chh, bx0, by0, bx1, by1, x0, y0, x1, y1, bw, bh, w, h, ox, oy, it;
-    unsigned char ch[3][256], *cut; double med[3]; size_t n = (size_t)dw * dh; ShrinkCtx own;
-    if (!cx) { shrink_ctx_init(&own); cx = &own; }
-    cx->grid_cx = cx->grid_cy = 0; cx->grid_stars = -1;     /* this job's grid: none until M_GRID finds one */
-    lin_init();
-    shrink_size(o, ow, oh, &W, &H);
-    if (dw < 16 || dh < 16) return 0;
-    /* 1. cut-out */
+/* ---------------------------------------------------------------- the whole, stage by stage (shrink() at the end
+   calls them in this order; the maths of each is as it was in one long function) */
+/* 1. cut-out: the drawing as RGBA, its background clear (near the corners' colour, plain magenta, the flood) */
+static unsigned char *st_cutout(const unsigned char *drw, int dw, int dh, const ShrinkOpt *o) {
+    int i, x, y, c; unsigned char ch[3][256], *cut; double med[3]; size_t n = (size_t)dw * dh;
     for (c = 0; c < 3; c++) {
         int k = 0;
         for (y = 0; y < 8; y++) for (x = 0; x < 8; x++) {
@@ -741,84 +736,124 @@ int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsign
         #undef NEARBG
         free(q); free(seen);
     }
-    if (!bbox_a(cut, dw, dh, 0, &cx0, &cy0, &cx1, &cy1) || !bbox_a(orig, ow, oh, 0, &bx0, &by0, &bx1, &by1)) { free(cut); return 0; }
-    cw = cx1 - cx0; chh = cy1 - cy0;
-    /* 3. fit: the original's box scaled to the sprite, the whole sprite, or stretched; the margin kept free */
+    return cut;
+}
+/* 3. fit: where the picture goes in the sprite (the original's box scaled to it, the whole sprite, or stretched; the
+   margin kept free) and the picture's size there, for a cut-out of cw x chh */
+typedef struct { int x0, y0, x1, y1, bw, bh, w, h; } Fit;
+static void st_fit(const ShrinkOpt *o, int W, int H, int ow, int oh, int bx0, int by0, int bx1, int by1, int cw, int chh, Fit *f) {
+    int x0, y0, x1, y1, bw, bh, w, h;
     if (o->fit == FIT_BOX) { x0 = bx0 * W / ow; y0 = by0 * H / oh; x1 = bx1 * W / ow; y1 = by1 * H / oh; }
     else { x0 = 0; y0 = 0; x1 = W; y1 = H; }
     if (x0 < o->margin) x0 = o->margin; if (y0 < o->margin) y0 = o->margin;
     if (x1 > W - o->margin) x1 = W - o->margin; if (y1 > H - o->margin) y1 = H - o->margin;
     if (x1 <= x0) { x0 = 0; x1 = W; } if (y1 <= y0) { y0 = 0; y1 = H; }
     bw = x1 - x0; bh = y1 - y0;
-    {
-        double s = (double)bw / cw < (double)bh / chh ? (double)bw / cw : (double)bh / chh;
-        float *pl[4], *rs[4]; unsigned char *crop, *sil = NULL, pal[256 * 3]; int lin, npal = 0;
+    {   double s = (double)bw / cw < (double)bh / chh ? (double)bw / cw : (double)bh / chh;
         if (o->fit == FIT_STRETCH) { w = bw; h = bh; }
         else { w = (int)nearbyint(cw * s); if (w < 1) w = 1; h = (int)nearbyint(chh * s); if (h < 1) h = 1; }
-        crop = xm((size_t)cw * chh * 4);
-        for (y = 0; y < chh; y++) memcpy(crop + (size_t)y * cw * 4, cut + ((size_t)(cy0 + y) * dw + cx0) * 4, (size_t)cw * 4);
-        free(cut);
-        /* 2. before shrinking (needs the scale for the sharpening) */
-        before(crop, cw, chh, o, (double)cw / w);
-        for (c = 0; c < 4; c++) pl[c] = xm(sizeof(float) * (size_t)cw * chh);
-        lin = o->linear && o->method != M_SUPERPIXEL;     /* superpixels measure in Lab from sRGB themselves */
-        for (i = 0; i < cw * chh; i++) { double a = crop[i * 4 + 3]; for (c = 0; c < 3; c++) pl[c][i] = (float)((lin ? lin_t[crop[i * 4 + c]] * 255.0 : crop[i * 4 + c]) * (a / 255)); pl[3][i] = (float)a; }
-        free(crop);
-        /* 4. the method (majority and 2-step vote over the original's own colours) */
-        {   int q;
-            for (i = 0; i < ow * oh && npal < 256; i++) if (orig[i * 4 + 3] >= 128) {
-                for (q = 0; q < npal && memcmp(pal + q * 3, orig + i * 4, 3); q++) ;
-                if (q == npal) { memcpy(pal + npal * 3, orig + i * 4, 3); npal++; }
-            }
-        }
-        if (o->method == M_TWOSTEP) {         /* Lanczos to 4x, then the commonest colour 4x -> 2x -> 1x */
-            float *a4[4], *a2[4];
-            for (c = 0; c < 4; c++) { a4[c] = resize_k(pl[c], cw, chh, w * 4, h * 4, k_lanczos, 3.0); a2[c] = xm(sizeof(float) * (size_t)w * h * 4); rs[c] = xm(sizeof(float) * (size_t)w * h); }
-            m_cells(a4, w * 4, h * 4, w * 2, h * 2, M_MAJORITY, a2, pal, npal);
-            m_cells(a2, w * 2, h * 2, w, h, M_MAJORITY, rs, pal, npal);
-            for (c = 0; c < 4; c++) { free(a4[c]); free(a2[c]); }
-        } else if (o->method <= M_GAUSS && o->method != M_NEAREST) {
-            KernFn f = o->method == M_BOX ? k_box : o->method == M_BILINEAR ? k_tri : o->method == M_BICUBIC ? k_cubic : o->method == M_MITCHELL ? k_mitchell : o->method == M_GAUSS ? k_gauss : k_lanczos;
-            double sup = o->method == M_BOX ? 0.5 : o->method == M_BILINEAR ? 1.0 : o->method == M_LANCZOS ? 3.0 : 2.0;
-            for (c = 0; c < 4; c++) rs[c] = resize_k(pl[c], cw, chh, w, h, f, sup);
-        } else {
-            for (c = 0; c < 4; c++) rs[c] = xm(sizeof(float) * (size_t)w * h);
-            if (o->method == M_DPID) m_dpid(pl, cw, chh, w, h, o->dpid_lambda / 100.0, rs);
-            else if (o->method == M_SAID) m_said(pl, cw, chh, w, h, o, rs);
-            else if (o->method == M_SUPERPIXEL) m_superpixel(pl, cw, chh, w, h, o, rs);
-            else if (o->method == M_GRID) m_grid(cx, pl, cw, chh, w, h, rs, pal, npal);
-            else m_cells(pl, cw, chh, w, h, o->method, rs, pal, npal);
-        }
-        for (c = 0; c < 4; c++) free(pl[c]);
-        if (o->silhouette) {      /* the shape on its own: half covered, or a thin line (covered more than both
-                                     neighbours across it, at least a fifth covered) */
-            unsigned char *keep = xm((size_t)w * h);
-            for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-                float a = rs[3][(size_t)y * w + x];
-                #define AT(xx, yy) ((xx) < 0 || (yy) < 0 || (xx) >= w || (yy) >= h ? 0.0f : rs[3][(size_t)(yy) * w + (xx)])
-                int ridge = a >= 51 && ((a > AT(x - 1, y) && a > AT(x + 1, y)) || (a > AT(x, y - 1) && a > AT(x, y + 1)) ||
-                                        (a > AT(x - 1, y - 1) && a > AT(x + 1, y + 1)) || (a > AT(x + 1, y - 1) && a > AT(x - 1, y + 1)));
-                #undef AT
-                keep[(size_t)y * w + x] = a >= 128 || ridge;
-            }
-            sil = keep;
-        }
-        memset(out, 0, (size_t)W * H * 4);
-        ox = x0 + (int)floor((bw - w) / 2.0); oy = y0 + (int)floor((bh - h) / 2.0);
-        for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-            size_t k = (size_t)y * w + x; float al = rs[3][k], m = al > 1.0f ? al : 1.0f; unsigned char px[4];
-            for (c = 0; c < 3; c++) {
-                float v = rs[c][k] * 255 / m; v = v < 0 ? 0 : v > 255 ? 255 : v;
-                if (lin) { double l = v / 255.0; v = (float)(255.0 * (l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055)); }
-                px[c] = (unsigned char)(int)(double)v;
-            }
-            px[3] = sil ? (sil[k] ? 255 : 0) : al >= o->alpha_cut ? 255 : 0;
-            if (!px[3]) px[0] = px[1] = px[2] = 0;
-            if (oy + y >= 0 && oy + y < H && ox + x >= 0 && ox + x < W) memcpy(out + ((size_t)(oy + y) * W + ox + x) * 4, px, 4);
-        }
-        for (c = 0; c < 4; c++) free(rs[c]);
-        free(sil);
     }
+    f->x0 = x0; f->y0 = y0; f->x1 = x1; f->y1 = y1; f->bw = bw; f->bh = bh; f->w = w; f->h = h;
+}
+/* the cut-out's covered box (cx0, cy0, cw x chh) copied out */
+static unsigned char *st_crop(const unsigned char *cut, int dw, int cx0, int cy0, int cw, int chh) {
+    unsigned char *crop = xm((size_t)cw * chh * 4); int y;
+    for (y = 0; y < chh; y++) memcpy(crop + (size_t)y * cw * 4, cut + ((size_t)(cy0 + y) * dw + cx0) * 4, (size_t)cw * 4);
+    return crop;
+}
+/* the crop as premultiplied float planes pl[0..2] (colour x alpha / 255, in linear light when wanted) and pl[3]
+   (alpha); returns whether it is in linear light */
+static int st_planes(const unsigned char *crop, int cw, int chh, const ShrinkOpt *o, float *pl[4]) {
+    int i, c, lin;
+    for (c = 0; c < 4; c++) pl[c] = xm(sizeof(float) * (size_t)cw * chh);
+    lin = o->linear && o->method != M_SUPERPIXEL;     /* superpixels measure in Lab from sRGB themselves */
+    for (i = 0; i < cw * chh; i++) { double a = crop[i * 4 + 3]; for (c = 0; c < 3; c++) pl[c][i] = (float)((lin ? lin_t[crop[i * 4 + c]] * 255.0 : crop[i * 4 + c]) * (a / 255)); pl[3][i] = (float)a; }
+    return lin;
+}
+/* 4. the method: pl (cw x chh) into rs (w x h, made here); majority and 2-step vote over the original's own colours */
+static void st_method(ShrinkCtx *cx, const ShrinkOpt *o, float *pl[4], int cw, int chh, int w, int h, const unsigned char *orig, int ow, int oh, float *rs[4]) {
+    unsigned char pal[256 * 3]; int npal = 0, i, c;
+    {   int q;
+        for (i = 0; i < ow * oh && npal < 256; i++) if (orig[i * 4 + 3] >= 128) {
+            for (q = 0; q < npal && memcmp(pal + q * 3, orig + i * 4, 3); q++) ;
+            if (q == npal) { memcpy(pal + npal * 3, orig + i * 4, 3); npal++; }
+        }
+    }
+    if (o->method == M_TWOSTEP) {         /* Lanczos to 4x, then the commonest colour 4x -> 2x -> 1x */
+        float *a4[4], *a2[4];
+        for (c = 0; c < 4; c++) { a4[c] = resize_k(pl[c], cw, chh, w * 4, h * 4, k_lanczos, 3.0); a2[c] = xm(sizeof(float) * (size_t)w * h * 4); rs[c] = xm(sizeof(float) * (size_t)w * h); }
+        m_cells(a4, w * 4, h * 4, w * 2, h * 2, M_MAJORITY, a2, pal, npal);
+        m_cells(a2, w * 2, h * 2, w, h, M_MAJORITY, rs, pal, npal);
+        for (c = 0; c < 4; c++) { free(a4[c]); free(a2[c]); }
+    } else if (o->method <= M_GAUSS && o->method != M_NEAREST) {
+        KernFn f = o->method == M_BOX ? k_box : o->method == M_BILINEAR ? k_tri : o->method == M_BICUBIC ? k_cubic : o->method == M_MITCHELL ? k_mitchell : o->method == M_GAUSS ? k_gauss : k_lanczos;
+        double sup = o->method == M_BOX ? 0.5 : o->method == M_BILINEAR ? 1.0 : o->method == M_LANCZOS ? 3.0 : 2.0;
+        for (c = 0; c < 4; c++) rs[c] = resize_k(pl[c], cw, chh, w, h, f, sup);
+    } else {
+        for (c = 0; c < 4; c++) rs[c] = xm(sizeof(float) * (size_t)w * h);
+        if (o->method == M_DPID) m_dpid(pl, cw, chh, w, h, o->dpid_lambda / 100.0, rs);
+        else if (o->method == M_SAID) m_said(pl, cw, chh, w, h, o, rs);
+        else if (o->method == M_SUPERPIXEL) m_superpixel(pl, cw, chh, w, h, o, rs);
+        else if (o->method == M_GRID) m_grid(cx, pl, cw, chh, w, h, rs, pal, npal);
+        else m_cells(pl, cw, chh, w, h, o->method, rs, pal, npal);
+    }
+}
+/* the shape on its own (o->silhouette): half covered, or a thin line (covered more than both neighbours across it, at
+   least a fifth covered). NULL when off: the coverage cut (alpha_cut) decides */
+static unsigned char *st_silhouette(const ShrinkOpt *o, float *const rs[4], int w, int h) {
+    unsigned char *keep; int x, y;
+    if (!o->silhouette) return NULL;
+    keep = xm((size_t)w * h);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        float a = rs[3][(size_t)y * w + x];
+        #define AT(xx, yy) ((xx) < 0 || (yy) < 0 || (xx) >= w || (yy) >= h ? 0.0f : rs[3][(size_t)(yy) * w + (xx)])
+        int ridge = a >= 51 && ((a > AT(x - 1, y) && a > AT(x + 1, y)) || (a > AT(x, y - 1) && a > AT(x, y + 1)) ||
+                                (a > AT(x - 1, y - 1) && a > AT(x + 1, y + 1)) || (a > AT(x + 1, y - 1) && a > AT(x - 1, y + 1)));
+        #undef AT
+        keep[(size_t)y * w + x] = a >= 128 || ridge;
+    }
+    return keep;
+}
+/* the shrunk picture into the sprite (out, W x H, cleared first), centred in the fit's box: straight colour, back from
+   linear light when it was in it, covered or clear */
+static void st_place(const ShrinkOpt *o, float *const rs[4], const unsigned char *sil, int lin, const Fit *f, int W, int H, unsigned char *out) {
+    int x, y, c, w = f->w, h = f->h, ox, oy;
+    memset(out, 0, (size_t)W * H * 4);
+    ox = f->x0 + (int)floor((f->bw - w) / 2.0); oy = f->y0 + (int)floor((f->bh - h) / 2.0);
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        size_t k = (size_t)y * w + x; float al = rs[3][k], m = al > 1.0f ? al : 1.0f; unsigned char px[4];
+        for (c = 0; c < 3; c++) {
+            float v = rs[c][k] * 255 / m; v = v < 0 ? 0 : v > 255 ? 255 : v;
+            if (lin) { double l = v / 255.0; v = (float)(255.0 * (l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055)); }
+            px[c] = (unsigned char)(int)(double)v;
+        }
+        px[3] = sil ? (sil[k] ? 255 : 0) : al >= o->alpha_cut ? 255 : 0;
+        if (!px[3]) px[0] = px[1] = px[2] = 0;
+        if (oy + y >= 0 && oy + y < H && ox + x >= 0 && ox + x < W) memcpy(out + ((size_t)(oy + y) * W + ox + x) * 4, px, 4);
+    }
+}
+
+int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsigned char *orig, int ow, int oh, const ShrinkOpt *o, unsigned char *out) {
+    int W, H, i, x, y, c, cx0, cy0, cx1, cy1, cw, chh, bx0, by0, bx1, by1, lin, it;
+    unsigned char *cut, *crop, *sil; float *pl[4], *rs[4]; Fit f; ShrinkCtx own;
+    if (!cx) { shrink_ctx_init(&own); cx = &own; }
+    cx->grid_cx = cx->grid_cy = 0; cx->grid_stars = -1;     /* this job's grid: none until M_GRID finds one */
+    lin_init();
+    shrink_size(o, ow, oh, &W, &H);
+    if (dw < 16 || dh < 16) return 0;
+    cut = st_cutout(drw, dw, dh, o);                                         /* 1. cut-out */
+    if (!bbox_a(cut, dw, dh, 0, &cx0, &cy0, &cx1, &cy1) || !bbox_a(orig, ow, oh, 0, &bx0, &by0, &bx1, &by1)) { free(cut); return 0; }
+    cw = cx1 - cx0; chh = cy1 - cy0;
+    st_fit(o, W, H, ow, oh, bx0, by0, bx1, by1, cw, chh, &f);                /* 3. fit */
+    crop = st_crop(cut, dw, cx0, cy0, cw, chh); free(cut);
+    st_before(crop, cw, chh, o, (double)cw / f.w);                           /* 2. before (needs the scale, for sharpening) */
+    lin = st_planes(crop, cw, chh, o, pl); free(crop);
+    st_method(cx, o, pl, cw, chh, f.w, f.h, orig, ow, oh, rs);               /* 4. the method */
+    for (c = 0; c < 4; c++) free(pl[c]);
+    sil = st_silhouette(o, rs, f.w, f.h);
+    st_place(o, rs, sil, lin, &f, W, H, out);
+    for (c = 0; c < 4; c++) free(rs[c]);
+    free(sil);
     {
         unsigned char *on = xm((size_t)W * H), *m2 = xm((size_t)W * H);
         int (*pal)[3] = xm(sizeof(int[3]) * (size_t)(ow * oh * 3 + 64)), np = 0, ninner = 0, usepal, outl = o->outline == O_AUTO ? (orig_outlined(orig, ow, oh) ? O_BLACK4 : O_NONE) : o->outline;
