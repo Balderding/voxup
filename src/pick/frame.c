@@ -344,13 +344,14 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         }
         if (button(ctx, "< Back", 0, S.cur > 0)) { S.cur--; S.sel = -1; kick_reshape(); }
         if (button(ctx, "Next >", 0, S.cur < S.nr - 1)) { S.cur++; S.sel = -1; kick_reshape(); }
-        if (R) { int stale = 0; for (i = 0; i < R->n; i++) { kdone += R->s[i].st == ST_DONE; stale += R->s[i].st == ST_DONE && R->s[i].gen != S.optgen; }
-                 if (stale) snprintf(lab, sizeof lab, "Round %d of %d: remaking %d...", S.cur + 1, S.nr, stale);
-                 else snprintf(lab, sizeof lab, "Round %d of %d: %d drawn", S.cur + 1, S.nr, kdone); }
+        if (R) { int stale = 0, left = 0;     /* left: drawn, neither thrown out (N) nor kept: what a fast cull still has to look at (item 14) */
+                 for (i = 0; i < R->n; i++) { kdone += R->s[i].st == ST_DONE; stale += R->s[i].st == ST_DONE && R->s[i].gen != S.optgen; left += R->s[i].st == ST_DONE && !R->s[i].hid && !shot_kept(S.cur, &R->s[i]); }
+                 if (stale) snprintf(lab, sizeof lab, "Round %d of %d: %d left, remaking %d...", S.cur + 1, S.nr, left, stale);
+                 else snprintf(lab, sizeof lab, "Round %d of %d: %d drawn, %d left", S.cur + 1, S.nr, kdone, left); }
         else { int rd = 0; for (i = 0; i < S.nm; i++) rd += S.m[i].ready; snprintf(lab, sizeof lab, rd ? "No pictures yet: press Draw" : "No model yet: Get one above"); }
         {   struct nk_rect lb; if (S.ing < 360) nk_layout_row_dynamic(ctx, 20, 1);
-            lb = nk_widget_bounds(ctx); nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD);
-            if (nk_input_is_mouse_hovering_rect(&ctx->input, lb)) nk_ext_tooltip(ctx, lab); }
+            lb = nk_widget_bounds(ctx); nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD); snprintf(ROUND_HEAD, sizeof ROUND_HEAD, "%s", lab);
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, lb)) { char tt[760]; snprintf(tt, sizeof tt, R ? "%s (left: not thrown out, not kept)" : "%s", lab); nk_ext_tooltip(ctx, tt); } }
         /* 2026-11-21: the sprites in the original's colours (clamped) or the model's own; Keep takes the one shown */
         if (S.ing < 720) nk_layout_row_dynamic(ctx, 28, S.ing >= 300 ? 2 : 1);
         if (button(ctx, "Original's colours", S.opt.colours == C_ORIGINAL, 1)) S.opt.colours = C_ORIGINAL;

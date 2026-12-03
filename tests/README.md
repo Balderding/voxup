@@ -36,6 +36,7 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 | Check | What it proves |
 |---|---|
 | keys | the key list (`--keys-open`) names every kind of key, Ctrl combos included; Q pressed through the window queues the item |
+| left | the round line's "N left": a round of 4, one thrown out (Right, N), one kept: 2 left, also when loaded again |
 | churn | a keep, then 70 setting changes, then 71 Ctrl+Z: the keep is still undone (setting changes have their own stack) |
 | plain | (with `--llvm-env ENV.cmd`) `build.cmd` without `sd`, the ComfyUI-only build, compiles with no warning |
 | unit | `voxup --unitcheck tests\licences.txt` checks six things (above) |

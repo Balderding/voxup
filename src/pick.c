@@ -700,6 +700,7 @@ static int gui(int argc, char **argv) {
             if (frames > 6 && S.empty) { save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (the empty start)", shot); break; }
             if (frames > 6) { char dsc[4096]; size_t dl; unwrap(S.descbuf, dsc, sizeof dsc); dl = strlen(dsc);
                 vlog(VLOG_INFO, "selftest", "text boxes: Find \"%s\", What it is \"%.40s ... %s\"", S.find, dsc, dl > 40 ? dsc + dl - 40 : "");
+                vlog(VLOG_INFO, "selftest", "round line: %s", ROUND_HEAD);
                 save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (%d x %d, panels %d | grid %d columns | %d%s%s)", shot, W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
         }
     }

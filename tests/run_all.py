@@ -288,6 +288,19 @@ def t_keys():
            "missing %s" % missing if missing else "queued %s" % queued)
 
 
+def t_left():
+    """the round line's "N left" (item 14): a round of 4, one thrown out (Right, then N), one kept: 2 left; loaded again,
+    the kept one is known from kept.txt and the thrown-out one stays out: still 2 left"""
+    T = seeded("left")
+    def line(log):
+        return ([l.split("round line: ", 1)[1] for l in log.splitlines() if "[selftest] round line: " in l] or [""])[-1]
+    l0 = line(run(T, ["4"]))
+    l1 = line(run(T, ["4", "--key", "39", "--key", "78", "--keep"]))
+    l2 = line(run(T, ["4"]))
+    ok = l0.endswith(": 4 drawn, 4 left") and l1.endswith(": 4 drawn, 2 left") and l2.endswith(", 2 left")
+    report("round line counts the pictures left (not thrown out, not kept)", ok, "%r -> %r -> %r" % (l0, l1, l2))
+
+
 def t_half_copied():
     """a picture or licence still being copied waits (it is taken once complete); an old broken one is refused"""
     T = folder("half"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
@@ -414,7 +427,7 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
-CHECKS = {"keys": t_keys, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+CHECKS = {"keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 

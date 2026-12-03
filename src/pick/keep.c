@@ -125,6 +125,14 @@ static void keep(void) {
     if (ok) status("Kept %s seed %u as %03d's new picture (%s%s)%s.", S.m[s->model].name, s->seed, S.item, GAMEDIRS[0], N_GAME > 1 ? " and the other game folders" : "", ixnote);
     else status("Keep failed for part of it: %s", vlog_last());
 }
+/* this round's picture is the item's kept one: kept.txt (S.keptinfo) names its model, seed and round */
+static int shot_kept(int round, const Shot *s) {
+    char w[160]; int n;
+    if (!S.keptinfo[0]) return 0;
+    n = snprintf(w, sizeof w, "Kept: %s seed %u (round %d,", S.m[s->model].name, s->seed, round + 1);
+    return n > 0 && n < (int)sizeof w && !strncmp(S.keptinfo, w, (size_t)n);
+}
+static char ROUND_HEAD[200];      /* the round line over the pictures as last drawn (the self-test logs it) */
 /* the last keep taken back: each game folder gets its picture from before (backup\STAMP); where there was none, the
    kept picture is moved to backup\STAMP-undone (nothing is deleted). kept.txt becomes kept-undone.txt */
 static void undo_keep(void) {
