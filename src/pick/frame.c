@@ -22,7 +22,7 @@ static void fold_strip(struct nk_context *ctx, int side) {
     const char *t = side ? "CHOSEN" : "ITEM"; struct nk_rect b = nk_widget_bounds(ctx);
     if (nk_group_begin(ctx, side ? "strip-r" : "strip-l", NK_WINDOW_BORDER | NK_WINDOW_NO_SCROLLBAR)) {
         int i;
-        nk_layout_row_dynamic(ctx, 24, 1); nk_label_colored(ctx, side ? "<" : ">", NK_TEXT_CENTERED, TEALT);
+        nk_layout_row_dynamic(ctx, 24, 1); nk_label_colored(ctx, side ? "<" : ">", NK_TEXT_CENTERED, BLUET);
         for (i = 0; t[i]; i++) { char c[2] = { t[i], 0 }; nk_layout_row_dynamic(ctx, 16, 1); nk_label_colored(ctx, c, NK_TEXT_CENTERED, GOLD); }
         nk_group_end(ctx);
     }
@@ -30,7 +30,7 @@ static void fold_strip(struct nk_context *ctx, int side) {
     if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, b, nk_true)) fold_set(side, 0);
 }
 static void split_bar(struct nk_context *ctx, int which) {
-    int r = nk_ext_splitter(ctx, S.drag == which, TEAL2, nk_rgb(70, 74, 84), S.drag ? NULL : S.fold[which - 1] ? "Click: open the folded panel" : "Drag: wider or narrower. Double-click: the standard width. Ctrl+[ / Ctrl+]: fold the left / right panel.");
+    int r = nk_ext_splitter(ctx, S.drag == which, BLUE2, nk_rgb(70, 74, 84), S.drag ? NULL : S.fold[which - 1] ? "Click: open the folded panel" : "Drag: wider or narrower. Double-click: the standard width. Ctrl+[ / Ctrl+]: fold the left / right panel.");
     if ((r & NK_EXT_SPLIT_HOVER) || S.drag == which) S.cur_we = 1;
     if (r & NK_EXT_SPLIT_DOUBLE) { S.want[which - 1] = which == 1 ? LEFT_DEF : RIGHT_DEF; S.drag = 0; status("Panel put back to its standard width."); }
     else if ((r & NK_EXT_SPLIT_PRESS) && S.fold[which - 1]) fold_set(which - 1, 0);
@@ -134,7 +134,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                 cv = nk_window_get_canvas(ctx);
                 if (bm[c]) { struct nk_image im = nkimg(bm[c], 96, 96); nk_draw_image(cv, nk_rect(b.x + 2, b.y + 2, 96, 96), &im, nk_rgb(255, 255, 255)); }
                 else { const char *t = c == 2 && S.up_note[0] ? S.up_note : "(none)"; nk_draw_text(cv, nk_rect(b.x + 4, b.y + 40, 96, 18), t, (int)strlen(t), ctx->style.font, nk_rgb(45, 45, 45), DIM); }
-                if (S.from == FR[c]) nk_stroke_rect(cv, nk_rect(b.x, b.y, 100, 100), 0, 2, TEAL2);
+                if (S.from == FR[c]) nk_stroke_rect(cv, nk_rect(b.x, b.y, 100, 100), 0, 2, BLUE2);
                 if (ws == NK_WIDGET_VALID && bm[c] && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, b, nk_true)) pick = FR[c];
                 if (nk_input_is_mouse_hovering_rect(&ctx->input, b)) nk_ext_tooltip(ctx, S.from == FR[c] ? "The models draw from this one." : "Click: the models draw from this one.");
             }
@@ -172,7 +172,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             }
         }
         nk_layout_row_dynamic(ctx, 20, 1);
-        if (S.keptinfo[0]) nk_label_colored(ctx, S.keptinfo, NK_TEXT_LEFT, TEALT); else nk_label_colored(ctx, "Not kept yet", NK_TEXT_LEFT, DIM);
+        if (S.keptinfo[0]) nk_label_colored(ctx, S.keptinfo, NK_TEXT_LEFT, BLUET); else nk_label_colored(ctx, "Not kept yet", NK_TEXT_LEFT, DIM);
         if (S.desc_made) S.desc_word = tilt_word(S.descbuf);      /* as the words are now (review 2, P3-4) */
         if (S.desc_made) nk_ext_wrap_label(ctx, S.desc_word ? "What it is: made from the other, still says it lies tilted" : "What it is: made from the other, check it", GOLD, S.inl);
         else nk_label_colored(ctx, "What it is (goes into the prompt)", NK_TEXT_LEFT, GOLD);
@@ -198,7 +198,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             nk_ext_wrap_label(ctx, lab, GOLD, S.inl);
             for (j = 0; j < M->nlic; j++) {
                 static const int TW[] = { 0, 56 }; struct nk_rect lb; nk_ext_row(ctx, 22, 2, TW);
-                lb = nk_widget_bounds(ctx); nk_label_colored(ctx, M->licn[j], NK_TEXT_LEFT, strstr(M->licn[j], "Non-Commercial") ? GOLD : TEALT);
+                lb = nk_widget_bounds(ctx); nk_label_colored(ctx, M->licn[j], NK_TEXT_LEFT, strstr(M->licn[j], "Non-Commercial") ? GOLD : BLUET);
                 if (nk_input_is_mouse_hovering_rect(&ctx->input, lb)) nk_ext_tooltip(ctx, M->licu[j]);
                 if (button(ctx, "Read", 0, 1)) ShellExecuteA(S.wnd, "open", M->licu[j], NULL, NULL, SW_SHOWNORMAL);
             }
@@ -225,7 +225,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (!M->ready && !dl && !S.show_get) continue;      /* the ones still to get: folded (the row below) */
             { static const int TW[] = { 0, 80, 80 }; nk_ext_row(ctx, 24, 3, TW); }
             bb = nk_widget_bounds(ctx);
-            nk_label_colored(ctx, M->name, NK_TEXT_LEFT, !M->ready ? DIM : M->n ? TEALT : nk_rgb(215, 215, 220));
+            nk_label_colored(ctx, M->name, NK_TEXT_LEFT, !M->ready ? DIM : M->n ? BLUET : nk_rgb(215, 215, 220));
             if (nk_input_is_mouse_hovering_rect(&ctx->input, bb)) nk_ext_tooltip(ctx, M->note[0] ? M->note : M->name);
             if (M->ready) { if (busy) nk_widget_disable_begin(ctx); nk_property_int(ctx, "#n", 0, &M->n, 20, 1, 1); if (busy) nk_widget_disable_end(ctx); }
             else nk_spacing(ctx, 1);
@@ -239,7 +239,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (button(ctx, lab, 0, 1)) S.show_get = !S.show_get;
         }
         EnterCriticalSection(&S.cs);
-        if (S.dl_busy || S.dl_msg[0]) nk_ext_wrap_label(ctx, S.dl_msg, S.dl_busy ? GOLD : TEALT, S.inl);
+        if (S.dl_busy || S.dl_msg[0]) nk_ext_wrap_label(ctx, S.dl_msg, S.dl_busy ? GOLD : BLUET, S.inl);
         LeaveCriticalSection(&S.cs);
         if (S.need_token) {      /* a model behind a Hugging Face login: the token, shown as stars, kept by Windows */
             static char stars[256]; size_t ol = strlen(S.tok), nl; static const int TW[] = { 0, 70 };
@@ -431,7 +431,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                         else snprintf(pt, sizeof pt, "%lu s", el / 1000);
                         nk_draw_text(cv, nk_rect(b.x + 8, b.y + 76, 120, 18), pt, (int)strlen(pt), f, nk_rgb(40, 42, 50), DIM);
                         nk_fill_rect(cv, nk_rect(b.x + 8, b.y + 100, 112, 8), 0, nk_rgb(60, 64, 72));
-                        nk_fill_rect(cv, nk_rect(b.x + 8, b.y + 100, (float)(112 * fr), 8), 0, TEAL2);
+                        nk_fill_rect(cv, nk_rect(b.x + 8, b.y + 100, (float)(112 * fr), 8), 0, BLUE2);
                     }
                 }
                 {   /* the model's name (cut with "..." when it is longer than the cell) and, under it, the seed whole (review 2, P2-3) */
@@ -442,7 +442,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                     nk_draw_text(cv, nk_rect(b.x, b.y + 147, 128, 17), t, (int)strlen(t), f, nk_rgb(45, 45, 45), DIM);
                     if (nk_input_is_mouse_hovering_rect(&ctx->input, nk_rect(b.x, b.y + 128, 128, 36))) { char tt[96]; snprintf(tt, sizeof tt, "%s, seed %u", S.m[s->model].name, s->seed); nk_ext_tooltip(ctx, tt); }
                 }
-                if (S.sel == k) nk_stroke_rect(cv, nk_rect(b.x - 3, b.y - 3, 134, 134), 0, 3, TEAL2);
+                if (S.sel == k) nk_stroke_rect(cv, nk_rect(b.x - 3, b.y - 3, 134, 134), 0, 3, BLUE2);
                 if (ws == NK_WIDGET_VALID && s->st == ST_DONE && !s->hid && nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, b)) { S.sel = k; if (S.tab == 1) S.tab = 0; }
                 if (ws == NK_WIDGET_VALID && s->st == ST_DONE && !s->hid && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_DOUBLE, b, nk_true)) dbl = k;
                 if (ws == NK_WIDGET_VALID && !s->hid && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_RIGHT, b, nk_true)) rclick = k;

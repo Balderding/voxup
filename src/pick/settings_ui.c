@@ -1,10 +1,10 @@
 /* pick/settings_ui.c: moved out of pick.c unchanged (2026-12-02); pick.c includes it in this place: one translation unit as before */
 /* ---------------------------------------------------------------- the window */
 /* every text colour at least 4.5 : 1 against the ground it is drawn on (WCAG 2; --contrast in the self-test lists them).
-   TEAL2 is for lines and frames only; TEALT is teal for text. No red anywhere. (B1, 2026-11-22) */
-static const struct nk_color TEAL = { 0, 128, 128, 255 }, TEAL2 = { 0, 160, 160, 255 }, TEALH = { 0, 105, 105, 255 }, TEALT = { 60, 200, 200, 255 },
+   BLUE2 is for lines and frames only; BLUET is blue for text. No red, no teal anywhere (blue at the user's word, 2026-12-03). */
+static const struct nk_color BLUE = { 46, 92, 170, 255 }, BLUE2 = { 90, 150, 230, 255 }, BLUEH = { 36, 74, 140, 255 }, BLUET = { 130, 180, 240, 255 },
                              GOLD = { 230, 200, 110, 255 }, DIM = { 165, 165, 175, 255 };
-static const struct nk_color MODEL_COL[6] = { { 120, 210, 200, 255 }, { 150, 190, 230, 255 }, { 230, 200, 110, 255 }, { 150, 215, 140, 255 }, { 190, 170, 235, 255 }, { 220, 220, 225, 255 } };
+static const struct nk_color MODEL_COL[6] = { { 235, 165, 215, 255 }, { 150, 190, 230, 255 }, { 230, 200, 110, 255 }, { 150, 215, 140, 255 }, { 190, 170, 235, 255 }, { 220, 220, 225, 255 } };
 static double lum(struct nk_color c) {
     double v[3]; int i; v[0] = c.r / 255.0; v[1] = c.g / 255.0; v[2] = c.b / 255.0;
     for (i = 0; i < 3; i++) v[i] = v[i] <= 0.03928 ? v[i] / 12.92 : pow((v[i] + 0.055) / 1.055, 2.4);
@@ -18,8 +18,8 @@ static int contrast_report(struct nk_context *ctx) {
 #define PAIR(w, f, b) do { P[n].what = w; P[n].fg = f; P[n].bg = b; n++; } while (0)
     PAIR("text / window", ctx->style.text.color, win); PAIR("button text / button", ctx->style.button.text_normal, btn);
     PAIR("GOLD / window", GOLD, win); PAIR("DIM / window", DIM, win); PAIR("DIM / button", DIM, btn); PAIR("DIM / cell", DIM, cell);
-    PAIR("TEALT / window", TEALT, win); PAIR("TEALT / cell", TEALT, cell); PAIR("GOLD / cell", GOLD, cell);
-    PAIR("white / main button", nk_rgb(255, 255, 255), TEAL); PAIR("white / main button hovered", nk_rgb(255, 255, 255), TEALH);
+    PAIR("BLUET / window", BLUET, win); PAIR("BLUET / cell", BLUET, cell); PAIR("GOLD / cell", GOLD, cell);
+    PAIR("white / main button", nk_rgb(255, 255, 255), BLUE); PAIR("white / main button hovered", nk_rgb(255, 255, 255), BLUEH);
     PAIR("light grey / window", nk_rgb(215, 215, 220), win);
     for (i = 0; i < 6; i++) PAIR("a model's colour / window", MODEL_COL[i], win);
 #undef PAIR
@@ -32,8 +32,8 @@ static int button(struct nk_context *ctx, const char *label, int main, int enabl
     int r;
     if (!enabled) nk_widget_disable_begin(ctx);
     if (main && enabled) {
-        nk_style_push_style_item(ctx, &ctx->style.button.normal, nk_style_item_color(TEAL));
-        nk_style_push_style_item(ctx, &ctx->style.button.hover, nk_style_item_color(TEALH));
+        nk_style_push_style_item(ctx, &ctx->style.button.normal, nk_style_item_color(BLUE));
+        nk_style_push_style_item(ctx, &ctx->style.button.hover, nk_style_item_color(BLUEH));
         nk_style_push_color(ctx, &ctx->style.button.text_normal, nk_rgb(255, 255, 255));
     }
     r = nk_button_label(ctx, label);
@@ -162,7 +162,7 @@ static void settings_panel(struct nk_context *ctx) {
         if (o->palid == PAL_FILE) {
             static const int TW[] = { 0, 90 }; char lab[MAX_PATH + 20]; const char *b = strrchr(P_PALETTE, '\\');
             nk_ext_row(ctx, 24, 2, TW);
-            snprintf(lab, sizeof lab, "%s", P_PALETTE[0] ? (b ? b + 1 : P_PALETTE) : "(no file yet)"); nk_label_colored(ctx, lab, NK_TEXT_LEFT, P_PALETTE[0] ? TEALT : DIM);
+            snprintf(lab, sizeof lab, "%s", P_PALETTE[0] ? (b ? b + 1 : P_PALETTE) : "(no file yet)"); nk_label_colored(ctx, lab, NK_TEXT_LEFT, P_PALETTE[0] ? BLUET : DIM);
             if (button(ctx, "Choose...", !P_PALETTE[0], 1)) choose_palette();
             s_note(ctx, ".hex (Lospec), .gpl (GIMP), .txt (Paint.NET) or a .png of the colours.");
         } else if (o->palid == PAL_SET) s_note(ctx, "Every colour of the originals the Find box lets through: one palette for a set of items.");
@@ -250,9 +250,9 @@ static void compare_panel(struct nk_context *ctx, Shot *s) {
             if (S.cmp_bm1[j]) { struct nk_image im = nkimg(S.cmp_bm1[j], S.cmp_w1[j], S.cmp_h1[j]);     /* 1x, top left */
                 nk_fill_rect(cv, nk_rect(b.x + 1, b.y, (float)S.cmp_w1[j] + 2, (float)S.cmp_h1[j] + 2), 0, nk_rgb(64, 68, 77));
                 nk_draw_image(cv, nk_rect(b.x + 2, b.y + 1, (float)S.cmp_w1[j], (float)S.cmp_h1[j]), &im, nk_rgb(255, 255, 255)); }
-            nk_draw_text(cv, nk_rect(b.x, b.y + 97, 156, 16), S.pname[j], (int)strlen(S.pname[j]), f, nk_rgb(45, 45, 45), j == now ? TEALT : GOLD);
+            nk_draw_text(cv, nk_rect(b.x, b.y + 97, 156, 16), S.pname[j], (int)strlen(S.pname[j]), f, nk_rgb(45, 45, 45), j == now ? BLUET : GOLD);
             nk_draw_text(cv, nk_rect(b.x, b.y + 113, 156, 16), S.cmp_score[j], (int)strlen(S.cmp_score[j]), f, nk_rgb(45, 45, 45), DIM);
-            if (j == now) nk_stroke_rect(cv, nk_rect(b.x + 36, b.y - 2, 100, 100), 0, 2, TEAL2);
+            if (j == now) nk_stroke_rect(cv, nk_rect(b.x + 36, b.y - 2, 100, 100), 0, 2, BLUE2);
             if (nk_input_is_mouse_hovering_rect(&ctx->input, b)) nk_ext_tooltip(ctx, S.cmp_score[j]);
             if (ws == NK_WIDGET_VALID && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, b, nk_true)) { preset_apply_to(&S.opt, j); status("Preset: %s", S.pname[j]); }
         }
