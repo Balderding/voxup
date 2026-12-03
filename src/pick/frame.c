@@ -171,8 +171,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                 else status("%03d: no upright picture %s.", S.item, S.up_note);
             }
         }
+        {   static const int TW[] = { 0, 104 }; struct nk_rect kb; nk_ext_row(ctx, 22, 2, TW);
+            if (S.keptinfo[0]) nk_label_colored(ctx, S.keptinfo, NK_TEXT_LEFT, BLUET); else nk_label_colored(ctx, "Not kept yet", NK_TEXT_LEFT, DIM);
+            kb = nk_widget_bounds(ctx); if (button(ctx, "Kept set (V)", 0, 1)) ov_open();      /* review 16 */
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, kb)) nk_ext_tooltip(ctx, "Every kept sprite of this set beside its original, at 1x and 2x (V; Esc closes)."); }
         nk_layout_row_dynamic(ctx, 20, 1);
-        if (S.keptinfo[0]) nk_label_colored(ctx, S.keptinfo, NK_TEXT_LEFT, BLUET); else nk_label_colored(ctx, "Not kept yet", NK_TEXT_LEFT, DIM);
         if (S.desc_made) S.desc_word = tilt_word(S.descbuf);      /* as the words are now (review 2, P3-4) */
         if (S.desc_made) nk_ext_wrap_label(ctx, S.desc_word ? "What it is: made from the other, still says it lies tilted" : "What it is: made from the other, check it", GOLD, S.inl);
         else nk_label_colored(ctx, "What it is (goes into the prompt)", NK_TEXT_LEFT, GOLD);
@@ -389,7 +392,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, kb, nk_true)) S.keys_open = !S.keys_open;
             if (S.keys_open) {
                 nk_ext_wrap_label(ctx, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   N: throw out, no new one (next)   Space / Ctrl+Enter: draw   Esc: stop", DIM, S.ing);
-                nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets   C: write the inbox set's CREDITS.txt   Hold B: the chosen one and the original swap", DIM, S.ing);
+                nk_ext_wrap_label(ctx, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets   C: write the inbox set's CREDITS.txt   Hold B: the chosen one and the original swap   V: the kept set (Esc closes)", DIM, S.ing);
             }
         }
         for (r = 0; R && r * S.per < R->n; r++) {

@@ -1,0 +1,91 @@
+/* pick/overview.c: the kept-set overview (review 16, key V). One page over the whole window: every kept sprite of the
+   set shown (the game's or the inbox), each beside its original, at 1x and at 2x, so a sprite whose colours or outline
+   stand out is seen at a glance. Read-only: nothing on it changes a file; Esc (or V, or Close) shuts it.
+   A kept sprite is the set's first kept folder's NNN.png (GAMEDIRS[0]), else its newest export\NNN_*.png (a keep bigger
+   than the game takes). An item marked kept whose picture is gone is counted, not shown. */
+#define OV_KMAX 64                  /* a kept sprite is shown up to 64 x 64 (2x up to 128); a bigger one is left out */
+typedef struct { int item, kw, kh; HBITMAP o1, o2, k1, k2; } OvCell;
+static struct { int open, n, gone, big, kmw, kmh; OvCell c[512]; } OV;
+
+
+static void ov_free(void) {
+    int i;
+    for (i = 0; i < OV.n; i++) { OvCell *c = &OV.c[i]; if (c->o1) DeleteObject(c->o1); if (c->o2) DeleteObject(c->o2); if (c->k1) DeleteObject(c->k1); if (c->k2) DeleteObject(c->k2); }
+    memset(&OV.c, 0, sizeof OV.c); OV.n = OV.gone = OV.big = 0;
+}
+/* the kept picture of item k: GAMEDIRS[0]\NNN.png, else the newest WORK\export\NNN_*.png */
+static int ov_kept_path(int k, char *p, int n) {
+    WIN32_FIND_DATAA fd; HANDLE h; char pat[MAX_PATH]; FILETIME best = { 0, 0 }; int got = 0;
+    if (N_GAME > 0) { snprintf(p, (size_t)n, "%s\\%03d.png", GAMEDIRS[0], k); if (exists(p)) return 1; }
+    snprintf(pat, sizeof pat, "%s\\export\\%03d_*.png", WORK, k);
+    if ((h = FindFirstFileA(pat, &fd)) == INVALID_HANDLE_VALUE) return 0;
+    do if (CompareFileTime(&fd.ftLastWriteTime, &best) > 0) { best = fd.ftLastWriteTime; snprintf(p, (size_t)n, "%s\\export\\%s", WORK, fd.cFileName); got = 1; }
+    while (FindNextFileA(h, &fd));
+    FindClose(h); return got;
+}
+static void ov_build(void) {
+    int i; char p[MAX_PATH];
+    ov_free(); OV.kmw = OV.kmh = 16;
+    for (i = 0; i < S.nlist; i++) {
+        int k = S.list[i], w, h, ow, oh; unsigned char *d, *o; OvCell *c;
+        if (!S.kept[k]) continue;
+        if (!ov_kept_path(k, p, sizeof p) || !(d = load_rgba(p, &w, &h))) { OV.gone++; vlog(VLOG_INFO, "overview", "%03d is marked kept, but its picture is not there", k); continue; }
+        if (w > OV_KMAX || h > OV_KMAX) { OV.big++; stbi_image_free(d); continue; }
+        snprintf(p, sizeof p, "%s\\%03d.png", P_SPRITES, k);
+        if (!(o = load_rgba(p, &ow, &oh)) || ow != 16 || oh != 16) { if (o) stbi_image_free(o); stbi_image_free(d); OV.gone++; continue; }
+        c = &OV.c[OV.n++]; c->item = k; c->kw = w; c->kh = h;
+        c->o1 = mkbmp(o, 16, 16, 1, 0); c->o2 = mkbmp(o, 16, 16, 2, 0); c->k1 = mkbmp(d, w, h, 1, 0); c->k2 = mkbmp(d, w, h, 2, 0);
+        if (w > OV.kmw) OV.kmw = w; if (h > OV.kmh) OV.kmh = h;
+        stbi_image_free(o); stbi_image_free(d);
+    }
+    vlog(VLOG_INFO, "overview", "%s: %d kept shown, %d without a picture, %d bigger than %d", INBOX_ON ? "the inbox set" : "the game's set", OV.n, OV.gone, OV.big, OV_KMAX);
+}
+static int ov_is_open(void) { return OV.open; }
+static void ov_open(void) { ov_build(); OV.open = 1; S.blink = 0; }
+static void ov_close(void) { ov_free(); OV.open = 0; }
+
+static void overview_frame(struct nk_context *ctx, int W, int H) {
+    char lab[300]; int i, gap = 6, cw, chh, per, inner;
+    S.typing = 0;
+    if (!nk_begin(ctx, "voxup", nk_rect(0, 0, (float)W, (float)H), NK_WINDOW_NO_SCROLLBAR)) { nk_end(ctx); return; }
+    {   static const int TW[] = { 0, 130 }; nk_ext_row(ctx, 30, 2, TW);
+        snprintf(lab, sizeof lab, "Kept set (%s): %d kept", INBOX_ON ? "the inbox" : "the game's", OV.n);
+        nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD);
+        if (button(ctx, "Close (Esc)", 1, 1)) { ov_close(); nk_end(ctx); return; } }
+    nk_ext_wrap_label(ctx, "Each: the original, then the kept one, at 1x and at 2x. Only to look at: nothing here changes a file.", DIM, W - 40);
+    if (OV.gone || OV.big) {
+        snprintf(lab, sizeof lab, "%d marked kept but without a picture; %d bigger than %d x %d left out.", OV.gone, OV.big, OV_KMAX, OV_KMAX);
+        nk_ext_wrap_label(ctx, lab, DIM, W - 40); }
+    /* a cell: the name, then [original 1x][kept 1x] | [original 2x][kept 2x], the pictures on one base line */
+    cw = 8 + 16 + gap + OV.kmw + 16 + 32 + gap + 2 * OV.kmw + 8; if (cw < 150) cw = 150;
+    chh = 22 + (2 * OV.kmh > 32 ? 2 * OV.kmh : 32) + 22;
+    nk_layout_row_dynamic(ctx, (float)(H - 110), 1);
+    if (nk_group_begin(ctx, "ovgrid", NK_WINDOW_BORDER)) {
+        inner = W - 40 - (int)ctx->style.window.scrollbar_size.x; per = (inner + 4) / (cw + 4); if (per < 1) per = 1;
+        if (!OV.n) { nk_layout_row_dynamic(ctx, 22, 1); nk_label_colored(ctx, "Nothing kept in this set yet.", NK_TEXT_LEFT, DIM); }
+        for (i = 0; i < OV.n; i++) {
+            OvCell *c = &OV.c[i]; struct nk_rect b; struct nk_command_buffer *cv; const struct nk_user_font *f = ctx->style.font;
+            float base, x; struct nk_image im; char nm[64]; int len;
+            if (i % per == 0) nk_layout_row_static(ctx, (float)chh, cw, per);
+            if (nk_widget(&b, ctx) == NK_WIDGET_INVALID) continue;
+            cv = nk_window_get_canvas(ctx);
+            nk_fill_rect(cv, b, 0, nk_rgb(40, 42, 50));
+            snprintf(nm, sizeof nm, "%03d %s", c->item, S.name[c->item]); len = (int)strlen(nm);
+            while (len > 1 && f->width(f->userdata, f->height, nm, len) > cw - 10) nm[--len] = 0;
+            nk_draw_text(cv, nk_rect(b.x + 5, b.y + 3, (float)(cw - 10), 18), nm, len, f, nk_rgb(40, 42, 50), DIM);
+            base = b.y + 22 + (float)(2 * OV.kmh > 32 ? 2 * OV.kmh : 32);       /* the pictures stand on this line */
+            x = b.x + 8;
+            im = nkimg(c->o1, 16, 16); nk_draw_image(cv, nk_rect(x, base - 16, 16, 16), &im, nk_rgb(255, 255, 255)); x += 16 + gap;
+            im = nkimg(c->k1, c->kw, c->kh); nk_draw_image(cv, nk_rect(x, base - c->kh, (float)c->kw, (float)c->kh), &im, nk_rgb(255, 255, 255)); x += OV.kmw + 16;
+            im = nkimg(c->o2, 32, 32); nk_draw_image(cv, nk_rect(x, base - 32, 32, 32), &im, nk_rgb(255, 255, 255)); x += 32 + gap;
+            im = nkimg(c->k2, 2 * c->kw, 2 * c->kh); nk_draw_image(cv, nk_rect(x, base - 2 * c->kh, (float)(2 * c->kw), (float)(2 * c->kh)), &im, nk_rgb(255, 255, 255));
+            nk_draw_text(cv, nk_rect(b.x + 8, base + 3, 60, 18), "1x", 2, f, nk_rgb(40, 42, 50), DIM);
+            nk_draw_text(cv, nk_rect(b.x + 8 + 16 + gap + OV.kmw + 16, base + 3, 60, 18), "2x", 2, f, nk_rgb(40, 42, 50), DIM);
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, b)) {
+                snprintf(lab, sizeof lab, "%03d %s: the original, then the kept one (%d x %d); 1x, then 2x", c->item, S.name[c->item], c->kw, c->kh);
+                nk_ext_tooltip(ctx, lab); }
+        }
+        nk_group_end(ctx);
+    }
+    nk_end(ctx);
+}

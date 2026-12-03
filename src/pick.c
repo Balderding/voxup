@@ -232,6 +232,7 @@ static void shotpath(int item, const Shot *s, int small, char *o, int n) {
 #include "pick/settings_ui.c"
 #include "pick/inbox.c"
 #include "pick/frame.c"
+#include "pick/overview.c"
 static void remake_pics(void) {
     int i, j, tool = S.bm_tool != NULL;
     if (S.empty) return;
@@ -244,6 +245,7 @@ static void remake_pics(void) {
     for (i = 0; i < S.nr; i++) for (j = 0; j < S.r[i].n; j++) S.r[i].s[j].bmgen = S.r[i].s[j].gen - 1;
     LeaveCriticalSection(&S.cs);
     S.cmp_for = -1; S.pv_for = -1;
+    if (OV.open) ov_build();       /* the kept-set page's pictures at the new scale too */
     vlog(VLOG_INFO, "dpi", "pictures made again at scale %.2f", S.ui);
 }
 static int DPI_REDO;      /* set by WM_DPICHANGED, taken by the window's loop */
@@ -654,6 +656,7 @@ static int gui(int argc, char **argv) {
         if (shot) { rc.right = W; rc.bottom = H; }
         else { rc.right = (LONG)(rc.right / S.ui); rc.bottom = (LONG)(rc.bottom / S.ui); }     /* logical pixels (B9) */
         if (S.empty) empty_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
+        else if (OV.open) overview_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         else gui_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         opt_check();      /* a changed setting: a new generation, the shown round made again in the background */
         if (!S.empty) queue_tick();

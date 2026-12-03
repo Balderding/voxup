@@ -216,8 +216,10 @@ static void move_sel(int dx, int dy) {
 static void fold_set(int side, int f);
 static void write_credits(void);     /* pick/inbox.c: CREDITS.txt for the kept inbox pictures (C) */
 static void set_tab(int t) { S.tab = t; if (S.fold[1]) fold_set(1, 0); }
+static int ov_is_open(void); static void ov_open(void); static void ov_close(void);   /* pick/overview.c */
 static int hotkey(int vk) {
     int ctrl = GetKeyState(VK_CONTROL) < 0, busy = S.busy != 0;
+    if (ov_is_open()) { if (vk == VK_ESCAPE || vk == 'V') ov_close(); return 1; }      /* the kept-set page: read-only, Esc or V shuts it */
     switch (vk) {
     case VK_PRIOR: if (!busy) step_item(-1); return 1;
     case VK_NEXT: if (!busy) step_item(1); return 1;
@@ -249,6 +251,7 @@ static int hotkey(int vk) {
     case 'O': S.opt.colours = C_ORIGINAL; return 1;
     case 'M': S.opt.colours = C_OWN; return 1;
     case 'C': if (!ctrl) write_credits(); return !ctrl;      /* the inbox set's CREDITS.txt (Ctrl+C left alone) */
+    case 'V': if (!ctrl) ov_open(); return !ctrl;            /* the kept-set page (review 16) */
     case 'B': if (!ctrl) S.blink = 1; return !ctrl;          /* held: the chosen sprite and the original swap (WM_KEYUP ends it) */
     }
     if (vk >= VK_F1 && vk <= VK_F12 && vk - VK_F1 < S.np && !S.phid[vk - VK_F1]) { preset_apply_to(&S.opt, vk - VK_F1); status("Preset: %s", S.pname[vk - VK_F1]); return 1; }

@@ -410,7 +410,37 @@ def t_blink():
            "steady %s, %d columns differ from x=%s" % (steady, cols.size, cols.min() if cols.size else "-"))
 
 
-CHECKS = {"blink": t_blink, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def plant_kept(T, sprites):
+    """a kept set in the test folder only: {item: RGBA array} -> selftest-game\\data\\NNN.png + NNN\\kept.txt"""
+    from PIL import Image
+    g = os.path.join(T, "pick-selftest", "selftest-game", "data"); os.makedirs(g, exist_ok=True)
+    for it, a in sprites.items():
+        Image.fromarray(a, "RGBA").save(os.path.join(g, "%03d.png" % it))
+        d = os.path.join(T, "pick-selftest", "%03d" % it); os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "kept.txt"), "w").write("planted by run_all")
+
+
+def orig(it):
+    from PIL import Image
+    import numpy as np
+    return np.asarray(Image.open(os.path.join(A.sprites, "%03d.png" % it)).convert("RGBA"))
+
+
+def t_overview():
+    """the kept-set page (review 16, V): 8 planted keeps (the originals doubled) all shown; the page's picture differs
+    from the window's; the set folder is not changed by it; V then Esc gives the window back as it was"""
+    T = folder("overview"); items = list(range(1, 9))
+    plant_kept(T, {it: orig(it).repeat(2, 0).repeat(2, 1) for it in items})
+    shot = os.path.join(T, "shot.bmp"); run(T, ["4"]); run(T, ["4"]); plain = bmp_px(shot)     # the second: the first start writes pick.ini
+    before = tree(os.path.join(T, "pick-selftest"), skip=(".log", ".ini", ".bmp"))
+    log = run(T, ["4", "--key", "86"]); page = bmp_px(shot); shutil.copy(shot, os.path.join(T, "overview.bmp"))
+    after = tree(os.path.join(T, "pick-selftest"), skip=(".log", ".ini", ".bmp"))
+    run(T, ["4", "--key", "86", "--key", "27"]); shut = bmp_px(shot)          # V, then Esc: the window as before
+    ok = "the game's set: 8 kept shown, 0 without a picture" in log and (plain != page).any() and before == after and (shut == plain).all()
+    report("V: the kept-set page shows every kept sprite, changes nothing, Esc shuts it", bool(ok), "log %s" % ("ok" if "8 kept shown" in log else "MISSING the line"))
+
+
+CHECKS = {"blink": t_blink, "overview": t_overview, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 
