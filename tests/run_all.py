@@ -263,6 +263,42 @@ def t_switch():
     run(T, ["--inbox", "--inbox-dir", sb, "--fake-draw", "200", "--draw", A.model, "1", "--keep", "--switch", "--switch", "--undo"])
     kt = os.path.join(sb, "inbox-set", "pick", "keep.txt")
     report("undo after switching back works in its own set", os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read() and tree(g) == g0)
+    # item 13: the I and G keys pressed through the window (the --switch runs above press them too, after the keeps)
+    T, g, sb = setup("sw_keys")
+    log_i = run(T, ["4", "--inbox-dir", sb, "--key", "73"])
+    log_g = run(T, ["--inbox", "--inbox-dir", sb, "--key", "71"])
+    ok_i = "[selftest] key 73 pressed" in log_i and "the inbox set shown" in log_i.split("key 73 pressed")[-1]
+    ok_g = "[selftest] key 71 pressed" in log_g and "the game's sprites shown" in log_g.split("key 71 pressed")[-1]
+    report("keys I and G switch the set (I takes new inbox pictures first)", ok_i and ok_g and " ERR " not in log_i + log_g, "I %s, G %s" % (ok_i, ok_g))
+
+
+def t_keys():
+    """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
+    pressed through the window (Q) does what the list says"""
+    T = seeded("keys")
+    log = run(T, ["4", "--keys-open", "--key", "81"])
+    line = ([l.split("key list: ", 1)[1] for l in log.splitlines() if "[selftest] key list: " in l] or [""])[-1]
+    want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
+            "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
+            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "F1..F12: presets")
+    missing = [w for w in want if w not in line]
+    q = os.path.join(T, "pick-selftest", "queue.txt")
+    queued = os.path.exists(q) and "4" in open(q).read().split()
+    report("key list made from the key table; Q through the window queues", line != "" and not missing and queued and os.path.exists(os.path.join(T, "shot.bmp")),
+           "missing %s" % missing if missing else "queued %s" % queued)
+
+
+def t_left():
+    """the round line's "N left" (item 14): a round of 4, one thrown out (Right, then N), one kept: 2 left; loaded again,
+    the kept one is known from kept.txt and the thrown-out one stays out: still 2 left"""
+    T = seeded("left")
+    def line(log):
+        return ([l.split("round line: ", 1)[1] for l in log.splitlines() if "[selftest] round line: " in l] or [""])[-1]
+    l0 = line(run(T, ["4"]))
+    l1 = line(run(T, ["4", "--key", "39", "--key", "78", "--keep"]))
+    l2 = line(run(T, ["4"]))
+    ok = l0.endswith(": 4 drawn, 4 left") and l1.endswith(": 4 drawn, 2 left") and l2.endswith(", 2 left")
+    report("round line counts the pictures left (not thrown out, not kept)", ok, "%r -> %r -> %r" % (l0, l1, l2))
 
 
 def t_half_copied():
@@ -311,7 +347,7 @@ def t_unit():
     lines = r.stdout.strip().splitlines()
     for l in lines:
         if l.startswith("FAIL"): print("      ", l)
-    report("--unitcheck (licence table, indexed PNG, token hosts, settings, pick.ini)", r.returncode == 0 and lines and lines[-1].endswith(" 0 failed"), lines[-1] if lines else "no output")
+    report("--unitcheck (licence table, indexed PNG, token hosts, settings, pick.ini, keys)", r.returncode == 0 and lines and lines[-1].endswith(" 0 failed"), lines[-1] if lines else "no output")
 
 
 def t_golden():
@@ -478,8 +514,9 @@ def t_gyface():
     report("voxup.ini face = guicy chooses it; --face nuklear on the command line wins", "(GUICy face," in log and "GUICy" not in log2 and "wrote" in log2)
 
 
-CHECKS = {"gyface": t_gyface, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+CHECKS = {"keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits,
+          "gyface": t_gyface,
           "replay": t_replay}
 
 

@@ -6,7 +6,7 @@
      voxup IN.raw OUT.raw ...      retired 2026-12-02 (the old voxel upscaler, kept in old\voxup.c): says so, exit code 2
      voxup --to32 DRAWING.png ITEM OUT.png      one drawing to the 32 x 32 sprite (the window's own step; for checks)
      voxup --upright SPRITE.png OUT.png [turn= style= slim= outline= big=]   the sprite stood upright at 32 x 32
-     voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N [ID N ...]] [--keep [--undo]] [--credits] [--find T] [--redraw N] [--key CODE]   the window off screen (never
+     voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N [ID N ...]] [--keep [--undo]] [--credits] [--find T] [--redraw N] [--key CODE] [--keys-open]   the window off screen (never
                                    shown): optionally gets a model, draws for real, then writes the window's picture
      voxup --models                the model list: which are ready, what each still needs
      voxup --replay SETDIR ITEM [--out FILE]   a kept sprite made again from its drawing and Keep's recipe: its SHA-256,
@@ -293,11 +293,10 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);     /* not a 10 s wait for the picture (review A16) */
 #endif
     }
-    if (m == WM_KEYDOWN && wp == VK_RETURN && GetKeyState(VK_CONTROL) < 0) { if (!S.busy) start_round(); return 0; }   /* Ctrl+Enter: draw, even while typing */
+    if (m == WM_KEYDOWN && wp == VK_RETURN && GetKeyState(VK_CONTROL) < 0 && FACE) { if (!S.busy) start_round(); return 0; }   /* GUICy face: Ctrl+Enter draws, even while typing */
     if (FACE) return gy_event(w, m, (uintptr_t)wp, (intptr_t)lp) ? 0 : DefWindowProcW(w, m, wp, lp);   /* the GUICy face: its input and painting; the keys come back in gyf_keys */
-    if (m == WM_KEYDOWN && wp == VK_ESCAPE && S.typing) { S.unfocus = 1; return 0; }                 /* Esc: out of the text box */
-    if (m == WM_KEYDOWN && !S.typing && hotkey((int)wp)) return 0;
-    if (m == WM_SYSKEYDOWN && wp == VK_F10 && !S.typing && hotkey(VK_F10)) return 0;   /* F10 comes as a system key */
+    /* every key through the one key table (pick/actions.c): Ctrl+Enter and Esc also while typing; F10 comes as a system key */
+    if ((m == WM_KEYDOWN || (m == WM_SYSKEYDOWN && wp == VK_F10)) && hotkey((int)wp)) return 0;
     if (nk_gdi_handle_event(w, m, wp, lp)) return 0;
     return DefWindowProcW(w, m, wp, lp);
 }
@@ -493,7 +492,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -516,6 +515,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--dpi-move") && i + 1 < argc) test_dpi_move = atoi(argv[++i]);   /* moved to a monitor of that DPI */
             else if (!strcmp(argv[i], "--set") && i + 1 < argc && nsets < 64) sets[nsets++] = argv[++i];   /* a shrink setting, key=value */
             else if (!strcmp(argv[i], "--tab") && i + 1 < argc) test_tab = atoi(argv[++i]);                 /* the right panel shown (0-2), over pick.ini's */
+            else if (!strcmp(argv[i], "--keys-open")) test_keys_open = 1;      /* the key list shown (as clicking "+ Keys"); it goes in the log too */
             else if (!strcmp(argv[i], "--from") && i + 1 < argc) test_from = argv[++i];               /* tool, upright or original */
             else if (!strcmp(argv[i], "--keep")) test_keep++;        /* may repeat: Keep pressed that many times */     /* Keep pressed too, into out\pick\selftest-game, never the game */
             else if (!strcmp(argv[i], "--undo")) test_undo++;        /* may repeat: Ctrl+Z that many times (after the keeps) */     /* and that keep undone again */
@@ -576,6 +576,7 @@ static int gui(int argc, char **argv) {
     shrink_defaults(&S.opt);
     settings(0);
     if (test_tab >= 0 && test_tab <= 2) S.tab = test_tab;
+    if (test_keys_open) { char kl[1200]; S.keys_open = 1; key_list(kl, sizeof kl); vlog(VLOG_INFO, "selftest", "key list: %s", kl); }
     if (test_split) { int a, b2; if (sscanf(test_split, "%d,%d", &a, &b2) == 2) { S.want[0] = a; S.want[1] = b2; } }
     memset(S.tilt, -1, sizeof S.tilt); S.cmp_for = -1;
     load_presets(); queue_load();
@@ -722,7 +723,7 @@ static int gui(int argc, char **argv) {
             if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
             if (!test_keep && test_credits && (test_credits > 1 || !test_undo)) { write_credits(); test_credits--; continue; }   /* --credits: after the keeps, then after the undos */
             if (!test_keep && test_churn) { TEST_NOMERGE = 1; S.opt.dither_amt = (S.opt.dither_amt + 1) % 100; opt_check(); TEST_NOMERGE = 0; if (!--test_churn) vlog(VLOG_INFO, "selftest", "--churn: done"); continue; }
-            if (!test_keep && test_switch) { vlog(VLOG_INFO, "selftest", "--switch: to %s", INBOX_ON ? "the game's set" : "the inbox set"); inbox_show(!INBOX_ON); test_switch--; continue; }
+            if (!test_keep && test_switch) { int kk = INBOX_ON ? 'G' : 'I'; vlog(VLOG_INFO, "selftest", "--switch: key %c, to %s", kk, INBOX_ON ? "the game's set" : "the inbox set"); hotkey(kk); test_switch--; continue; }   /* as the I / G keys do it */
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
             if (test_keep && S.sel >= 0) {
                 static char g0[MAX_PATH], g1[MAX_PATH];
@@ -732,6 +733,7 @@ static int gui(int argc, char **argv) {
             if (frames > 6 && S.empty) { if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui)); vlog(VLOG_INFO, "selftest", "wrote %s (the empty start)", shot); break; }
             if (frames > 6) { char dsc[4096]; size_t dl; unwrap(S.descbuf, dsc, sizeof dsc); dl = strlen(dsc);
                 vlog(VLOG_INFO, "selftest", "text boxes: Find \"%s\", What it is \"%.40s ... %s\"", S.find, dsc, dl > 40 ? dsc + dl - 40 : "");
+                vlog(VLOG_INFO, "selftest", "round line: %s", ROUND_HEAD);
                 if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui));
                 vlog(VLOG_INFO, "selftest", "wrote %s (%s%d x %d, panels %d | grid %d columns | %d%s%s)", shot, FACE ? "GUICy face, " : "", W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
         }

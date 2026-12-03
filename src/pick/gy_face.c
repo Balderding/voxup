@@ -132,13 +132,14 @@ static void gyf_text_cut(float x, float y, float w, const char *s, gy_color c) {
    GUICy gives a key only when it did not use it itself (a text box has the keys, or a button reached with Tab), so
    this runs at the end of the frame; no key while a text box is typed in, as before. */
 static void gyf_keys(void) {
-    static const int K[] = { VK_PRIOR, VK_NEXT, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_SPACE, VK_RETURN, 'K', VK_DELETE, 'X', 'N', 'Z', VK_ESCAPE,
-        VK_HOME, VK_END, VK_OEM_COMMA, VK_OEM_PERIOD, 'F', VK_OEM_4, VK_OEM_6, VK_OEM_2, 'Q', 'R', '1', '2', '3', 'O', 'M', 'C',
-        VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_F11, VK_F12 };
-    int i, any = 0;
-    for (i = 0; i < (int)(sizeof K / sizeof K[0]); i++) {
-        if (K[i] == VK_RETURN && gy_key_pressed(GY_KEYCODE(GY_MOD_CTRL, VK_RETURN))) continue;     /* Ctrl+Enter: the window procedure drew already */
-        if (gy_key_pressed(K[i]) || gy_key_pressed(GY_KEYCODE(GY_MOD_CTRL, K[i]))) any |= hotkey(K[i]);
+    int i, j, vk, any = 0;
+    for (i = 0; i < NKEYS; i++) {               /* every key of the one key table (pick/actions.c), each once */
+        vk = KEYS[i].vk;
+        for (j = 0; j < i && KEYS[j].vk != vk; j++) ;
+        if (j < i) continue;
+        if (vk == VK_RETURN && gy_key_pressed(GY_KEYCODE(GY_MOD_CTRL, VK_RETURN))) continue;     /* Ctrl+Enter: the window procedure drew already */
+        if (gy_key_pressed(vk) || gy_key_pressed(GY_KEYCODE(GY_MOD_CTRL, vk)) || gy_key_pressed(GY_KEYCODE(GY_MOD_SHIFT, vk))
+            || gy_key_pressed(GY_KEYCODE(GY_MOD_CTRL | GY_MOD_SHIFT, vk))) any |= hotkey(vk);   /* hotkey() reads Ctrl/Shift itself */
     }
     if (any) gy_again();
 }
