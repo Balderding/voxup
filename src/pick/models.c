@@ -137,6 +137,7 @@ static HBITMAP mkbmp(const unsigned char *rgba, int w, int h, int scale, int rgb
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24; bi.bmiHeader.biCompression = BI_RGB;
     b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
     if (!b) return NULL;
+    gyf_forget(b);      /* the GUICy face keeps a copy per bitmap handle: this handle is a new picture now */
     row = (W * 3 + 3) & ~3; q = W / 16 > 0 ? W / 16 : 1;
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
         const unsigned char *p = rgb3 ? rgba + ((size_t)(y / scale) * w + x / scale) * 3 : rgba + ((size_t)(y / scale) * w + x / scale) * 4;
