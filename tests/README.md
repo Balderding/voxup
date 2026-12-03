@@ -12,7 +12,7 @@ run:    python -E -P tests\run_all.py --exe work\voxup-test.exe --work work\test
 
 - `--model` must be a model that is ready (its files present). Only its name is used.
 - `--base-exe`: Keep must write byte-identical files to that earlier build, with the new options off.
-- `--pick`: `--shrinkcheck` on a work folder with drawings. It only reads that folder.
+- `--pick`: `--shrinkcheck` on a work folder with drawings, and the replay check's drawings (copied). It only reads that folder.
 - `--pngcheck`: `pngcheck.c` built against a game's own PNG reader, which decodes the indexed keep.
 - The indexed-PNG check needs numpy and Pillow. Under `python -I` it is skipped.
 
@@ -48,3 +48,4 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 | sandbox | self-tests never touch the real `out\inbox` |
 | switch | undo and the queue stay in their own set (game / inbox) |
 | credits | Write credits (C): three planted sidecars (CC-BY with author and address, CC0, OGA-BY) kept, `CREDITS.txt` read back (ASCII, CRLF, each once, CC0 apart); one keep undone and the file written again without it; refused while the game's set is shown |
+| replay | `--replayall`: five keeps (plain, indexed, EGA palette, an export, a fake draw) made again from their drawings equal the kept files; one item's SHA-256; `--out` inside the set refused; a changed setting, a lost drawing and an old record are each caught |

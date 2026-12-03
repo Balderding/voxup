@@ -155,7 +155,7 @@ def t_indexed():
                     Image.fromarray(np.clip(a + rng.integers(-40, 41, a.shape), 0, 255).astype(np.uint8)).save(os.path.join(d, f))
         log = run(T, ["4", "--keep"] + extra)
         ex = os.path.join(T, "pick-selftest", "export")
-        if os.path.isdir(ex): fs = [os.path.join(ex, f) for f in os.listdir(ex)]; return fs + fs, log
+        if os.path.isdir(ex): fs = [os.path.join(ex, f) for f in os.listdir(ex) if f.endswith(".png")]; return fs + fs, log   # not the .recipe.txt beside it
         return [os.path.join(T, "pick-selftest", "selftest-game", g, "004.png") for g in ("data", "dist")], log
 
     def rgba(p): return np.asarray(Image.open(p).convert("RGBA"))
@@ -391,8 +391,68 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
+def t_replay():
+    """item 19: kept sprites made again from their drawings and Keep's recipe. A sandbox copy of a few items' last
+    rounds from --pick (read only), kept through the hidden keep self-test with different settings, then --replayall"""
+    if not A.pick: return report("replay", None, "no --pick")
+    T = folder("replay"); sb = os.path.join(T, "pick-selftest"); items = []
+    for it in ("010", "034", "059", "061"):
+        rt = os.path.join(A.pick, it, "rounds.txt")
+        if not os.path.exists(rt): continue
+        rows = [l.split() for l in open(rt, encoding="utf-8").read().splitlines() if len(l.split()) >= 3]
+        last = max(int(r[0]) for r in rows); rows = [r for r in rows if int(r[0]) == last][:3]
+        d = os.path.join(sb, it); os.makedirs(d, exist_ok=True)
+        for r in rows:
+            for suf in ("", "-32"):
+                f = "%s-s%s%s.png" % (r[1], r[2], suf)
+                if os.path.exists(os.path.join(A.pick, it, f)): shutil.copy(os.path.join(A.pick, it, f), os.path.join(d, f))
+        open(os.path.join(d, "rounds.txt"), "w", encoding="utf-8").write("".join("0 %s\n" % " ".join(r[1:]) for r in rows))
+        items.append(it)
+    if len(items) < 4: return report("replay", None, "--pick has fewer than 4 of the items 010 034 059 061")
+    logs = [run(T, ["4", "--fake-draw", "100", "--draw", A.model, "2", "--keep", "--set", "method=8", "--set", "outline=3"]),
+            run(T, [items[0], "--keep"]),
+            run(T, [items[1], "--keep", "--indexed"]),
+            run(T, [items[2], "--keep", "--indexed", "--set", "colours=7", "--set", "palid=1"]),
+            run(T, [items[3], "--keep", "--set", "size=2", "--set", "cw=40", "--set", "ch=40"])]   # 40 x 40: an export keep
+    kept = [os.path.exists(os.path.join(sb, i, "kept.txt")) for i in ("004",) + tuple(items[:3])]
+    exp = [f for f in os.listdir(os.path.join(sb, "export")) if f.endswith(".recipe.txt")] if os.path.isdir(os.path.join(sb, "export")) else []
+    report("replay: 5 keeps made (4 kept.txt with a recipe, 1 export recipe)", all(kept) and len(exp) == 1 and all(" ERR " not in l for l in logs), "kept %s, export %s" % (kept, exp))
+
+    def replayall(d, out=None):
+        r = subprocess.run([A.exe, "--replayall", d] + (["--out", out] if out else []), capture_output=True, text=True, creationflags=HIDDEN)
+        return r.returncode, (r.stdout + r.stderr).strip().splitlines()
+    rc, lines = replayall(sb, os.path.join(T, "replayed"))
+    last = lines[-1] if lines else ""
+    made = sorted(os.listdir(os.path.join(T, "replayed"))) if os.path.isdir(os.path.join(T, "replayed")) else []
+    report("replay: every keep made again equals the kept file", rc == 0 and last == "5 replayed, 5 equal, 0 differ, 0 missing drawing" and len(made) == 5, last)
+    for l in lines: print("        | " + l)
+    one = subprocess.run([A.exe, "--replay", sb, items[1]], capture_output=True, text=True, creationflags=HIDDEN)
+    ks = sha(os.path.join(sb, "selftest-game", "data", "%s.png" % items[1]))
+    report("replay: one item prints the kept file's SHA-256", one.returncode == 0 and ("equal  sha256 " + ks) in one.stdout, one.stdout.strip())
+    bad = os.path.join(sb, "nope.png")
+    ref = subprocess.run([A.exe, "--replay", sb, items[1], "--out", bad], capture_output=True, text=True, creationflags=HIDDEN)
+    report("replay: --out inside the set is refused", ref.returncode == 255 and not os.path.exists(bad))
+    # proof it can fail: a copy with one setting changed, one drawing gone and one old kept.txt (first line only)
+    sb2 = os.path.join(T, "broken"); shutil.copytree(sb, sb2)
+    kt = os.path.join(sb2, items[0], "kept.txt"); t = open(kt, encoding="utf-8", newline="").read()
+    head, opt = t.split("\r\nopt:", 1)               # the recipe's shrink method changed (nearest <-> another)
+    m = opt.split(" method=")[1].split()[0]
+    open(kt, "w", encoding="utf-8", newline="").write(head + "\r\nopt:" + opt.replace(" method=%s " % m, " method=%d " % (1 if m != "1" else 0), 1))
+    rows = open(os.path.join(sb2, "004", "kept.txt"), encoding="utf-8").read()
+    draw = [l.split(": ", 1)[1] for l in rows.splitlines() if l.startswith("drawing: ")][0]
+    os.rename(os.path.join(sb2, draw), os.path.join(sb2, draw + ".gone"))
+    k3 = os.path.join(sb2, items[2], "kept.txt"); first = open(k3, encoding="utf-8", newline="").read().split("\r\n")[0]
+    open(k3, "w", encoding="utf-8", newline="").write(first)
+    rc2, lines2 = replayall(sb2)
+    last2 = lines2[-1] if lines2 else ""
+    why = [l for l in lines2 if l.startswith(items[0] + ": DIFFER")]
+    report("replay: a changed setting, a lost drawing and an old record are each caught", rc2 == 1 and last2 == "3 replayed, 2 equal, 1 differ, 1 missing drawing, 1 old record (no recipe)" and why and "pixels differ" in why[0], last2)
+    for l in lines2: print("        | " + l)
+
+
 CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits,
+          "replay": t_replay}
 
 
 def main():

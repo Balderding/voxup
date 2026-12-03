@@ -81,3 +81,4 @@ extern const char *const METHOD_NAMES[M_COUNT];
 void shrink_grid_info(double *cell_x, double *cell_y, int *stars);
 /* the palette C_PALETTE maps to (RGB triples, at most 256); set by the caller before shrinking (B8) */
 void shrink_set_palette(const unsigned char *rgb, int n);
+int shrink_get_palette(unsigned char *rgb);     /* that palette as it is now (rgb: 256 x 3 bytes); how many colours (recipe replay) */

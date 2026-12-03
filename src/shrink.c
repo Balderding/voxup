@@ -667,6 +667,7 @@ static int wu(const unsigned char *px, int W, int H, int N, int (*pal)[3]) {
 #undef WI
 static unsigned char GPAL[256 * 3]; static int GPAL_N;
 void shrink_set_palette(const unsigned char *rgb, int n) { if (n > 256) n = 256; if (n < 0) n = 0; sh_lock(); if (n) memcpy(GPAL, rgb, (size_t)n * 3); GPAL_N = n; sh_unlock(); }
+int shrink_get_palette(unsigned char *rgb) { int n; sh_lock(); n = GPAL_N; if (n) memcpy(rgb, GPAL, (size_t)n * 3); sh_unlock(); return n; }
 typedef struct { int lo, hi; } Box;
 /* one comparator per channel: no shared "which axis" variable, so the three shrink threads never race (review 4, P3-2) */
 static int cmp_ax0(const void *a, const void *b) { return ((const int *)a)[0] - ((const int *)b)[0]; }

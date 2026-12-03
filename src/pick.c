@@ -9,6 +9,8 @@
      voxup --selftest SHOT.bmp [ITEM] [--get ID] [--draw ID N [ID N ...]] [--keep [--undo]] [--credits] [--find T] [--redraw N] [--key CODE]   the window off screen (never
                                    shown): optionally gets a model, draws for real, then writes the window's picture
      voxup --models                the model list: which are ready, what each still needs
+     voxup --replay SETDIR ITEM [--out FILE]   a kept sprite made again from its drawing and Keep's recipe: its SHA-256,
+                                   equal to the kept file or not (--replayall SETDIR [--out DIR]: every kept item)
 
    The models are data: models\models.txt + one ComfyUI API graph each (written after ComfyUI's own workflow
    templates). A missing model is downloaded from its links into ComfyUI's models folder when Get is pressed.
@@ -226,6 +228,7 @@ static void shotpath(int item, const Shot *s, int small, char *o, int n) {
 #include "pick/worker.c"
 #include "pick/engine.c"
 #include "pick/keep.c"
+#include "pick/replay.c"
 #include "pick/actions.c"
 #include "pick/get.c"
 #include "pick/settings_ui.c"
@@ -785,6 +788,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "--upright")) { vlog_open(NULL, 0); vlog_echo(1); r = upright_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--shrinkall")) { vlog_open(NULL, 0); vlog_echo(1); r = shrinkall_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--shrinkcheck")) { vlog_open(NULL, 0); vlog_echo(1); r = shrinkcheck_cli(argc, argv); vlog_close(); return r; }
+        if (!strcmp(argv[1], "--replay") || !strcmp(argv[1], "--replayall")) { vlog_open(NULL, 0); vlog_echo(0); r = replay_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--unitcheck")) { vlog_open(NULL, 0); vlog_echo(0); r = unitcheck_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--goldencheck") || !strcmp(argv[1], "--goldenmake")) { vlog_open(NULL, 0); vlog_echo(1); r = golden_cli(argc, argv, argv[1][8] == 'm'); vlog_close(); return r; }
         {   /* the old voxel upscaler's command line (voxup IN.raw OUT.raw [switches]) was retired: say so */

@@ -318,6 +318,9 @@ to a .cmd that puts it there). It builds `voxup.exe` beside it, drawing with Com
 - `voxup --unitcheck tests\licences.txt` checks the pure parts on their own.
 - `voxup --goldencheck MANIFEST` makes a frozen corpus again with the settings people use, and compares each sprite's
   pixel hash. `--goldenmake IN OUT` fills a manifest in.
+- `voxup --replay SETDIR ITEM [--out FILE]` makes a kept sprite again from its stored drawing with the settings Keep
+  recorded in `NNN\kept.txt`, and prints its SHA-256 and whether it equals the kept file. `--replayall SETDIR [--out DIR]`
+  does every kept item. Nothing is written without `--out`, and never into the set or a game folder.
 
 ### The built-in engine
 `build.cmd sd` builds voxup with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT) inside,
