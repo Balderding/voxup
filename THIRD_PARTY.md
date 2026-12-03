@@ -6,6 +6,25 @@
 - **stb_image** and **stb_image_write**, github.com/nothings/stb: public domain or MIT; the licence text is at the end
   of each file.
 
+- **GUICy** (`guicy.h`), github.com/Balderding/guicy: MIT License, Copyright (c) 2026 balderding; the licence
+  notice is at the top of `guicy.h`. It draws the window's second face (`voxup --face guicy`); the file is copied
+  unchanged from the commit in `VERSIONS.txt`. Its licence text:
+
+  > MIT License. Copyright (c) 2026 balderding
+  >
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  > documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+  > the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  > permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+  > the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  > WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+  > OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  > OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 The commits used are in `src/third_party/VERSIONS.txt`.
 
 ## Linked in when built with the built-in engine (`build.cmd sd`), not in this repository
