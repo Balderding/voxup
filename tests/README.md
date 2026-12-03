@@ -33,6 +33,7 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 
 | Check | What it proves |
 |---|---|
+| gyface | the window's second face, GUICy: the standard face is still Nuklear; `--face guicy` and voxup.ini `face = guicy` choose GUICy (`--face nuklear` wins over the ini); its shot is GUICy's own picture; a click on the second picture and Keep keep that picture; `--contrast` finds no text colour below 4.5 : 1 |
 | churn | a keep, then 70 setting changes, then 71 Ctrl+Z: the keep is still undone (setting changes have their own stack) |
 | plain | (with `--llvm-env ENV.cmd`) `build.cmd` without `sd`, the ComfyUI-only build, compiles with no warning |
 | unit | `voxup --unitcheck tests\licences.txt` checks five things (below) |

@@ -391,7 +391,35 @@ def t_credits():
     print("      sample CREDITS.txt (the three keeps):"); print("\n".join("        | " + l for l in b3.decode("ascii", "replace").split("\r\n")))
 
 
-CHECKS = {"churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+def t_gyface():
+    """the window's second face (GUICy): chosen by --face guicy or voxup.ini face = guicy, never without one of them;
+    its shot is GUICy's own picture; a click on the second picture, then Keep, keeps that picture; its text colours"""
+    def bmp(p):
+        if not os.path.exists(p): return (0, 0, 0, 0)
+        d = open(p, "rb").read(); off, w, h, bits = struct.unpack_from("<I", d, 10)[0], struct.unpack_from("<i", d, 18)[0], abs(struct.unpack_from("<i", d, 22)[0]), struct.unpack_from("<H", d, 28)[0]
+        return (w, h, bits, len(set(d[off:off + w * h * bits // 8:97 * (bits // 8)])))
+    src = seeded("seed_gyface")
+    def fresh(name, ini=""):
+        T = folder(name)
+        shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
+        if ini: open(os.path.join(T, "voxup.ini"), "a", encoding="utf-8").write(ini)
+        return T
+    T = fresh("gyface_nk"); log = run(T, ["4"]); nk = bmp(os.path.join(T, "shot.bmp"))
+    report("the standard face is Nuklear (no switch: no GUICy)", "GUICy" not in log and "wrote" in log and nk[:3] == (1440, 940, 24), "shot %dx%d, %d bits" % nk[:3])
+    T = fresh("gyface_gy"); log = run(T, ["4", "--face", "guicy", "--click", "540,230", "--keep", "--contrast"]); gy = bmp(os.path.join(T, "shot.bmp"))
+    second = [l for l in log.splitlines() if "[selftest] Keep on picture 2:" in l]
+    kt = os.path.join(T, "pick-selftest", "keep.txt"); kept = open(kt, encoding="utf-8").read() if os.path.exists(kt) else ""
+    seed = second[0].split("seed ")[1].split()[0] if second else "?"
+    report("--face guicy: GUICy draws the window, a click chooses, Keep keeps it",
+           "(GUICy face, 1440 x 940" in log and gy[:3] == (1440, 940, 32) and gy[3] > 8 and bool(second) and ("seed " + seed) in kept and " ERR " not in log,
+           "shot %dx%d, %d bits, %d colours sampled; kept seed %s" % (gy + (seed,)))
+    low = [l for l in log.splitlines() if "[contrast] GUICy face:" in l]
+    report("--face guicy: every text colour at least 4.5 : 1", bool(low) and ", 0 below 4.5" in low[0] and "BELOW" not in log, low[0].split("[contrast] ")[1] if low else "no contrast line")
+    T = fresh("gyface_ini", "face = guicy\n"); log = run(T, ["4"]); log2 = run(T, ["4", "--face", "nuklear"])
+    report("voxup.ini face = guicy chooses it; --face nuklear on the command line wins", "(GUICy face," in log and "GUICy" not in log2 and "wrote" in log2)
+
+
+CHECKS = {"gyface": t_gyface, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 
