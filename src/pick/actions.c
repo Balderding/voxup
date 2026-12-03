@@ -252,6 +252,8 @@ static int k_run(int vk) { (void)vk; if (!S.busy && S.nq) { S.qrun = 1; status("
 static int k_tab(int vk) { set_tab(vk - '1'); return 1; }
 static int k_colours(int vk) { S.opt.colours = vk == 'O' ? C_ORIGINAL : C_OWN; return 1; }
 static int k_credits(int vk) { (void)vk; write_credits(); return 1; }
+static void pictures_set(int on);     /* pick/inbox.c: the Pictures switch */
+static int k_set(int vk) { pictures_set(vk == 'I'); return 1; }
 static int k_preset(int vk) {
     int p = vk - VK_F1;
     if (p < 0 || p >= S.np || S.phid[p]) return 0;   /* no such preset: the key is not taken */
@@ -290,6 +292,8 @@ static const KeyDef KEYS[] = {
     { VK_OEM_6, KM_CTRL, 0, "Ctrl+]", "fold the right side", k_fold },
     { 'O', 0, 0, "O", "the original's colours", k_colours },
     { 'M', 0, 0, "M", "the model's colours", k_colours },
+    { 'I', 0, 0, "I", "the inbox set", k_set },
+    { 'G', 0, 0, "G", "the game's set", k_set },
     { 'C', 0, 0, "C", "write the inbox set's CREDITS.txt", k_credits },
     { VK_F1, 0, 0, "F1", "presets", k_preset }, { VK_F2, 0, 0, "F2", "presets", k_preset }, { VK_F3, 0, 0, "F3", "presets", k_preset },
     { VK_F4, 0, 0, "F4", "presets", k_preset }, { VK_F5, 0, 0, "F5", "presets", k_preset }, { VK_F6, 0, 0, "F6", "presets", k_preset },

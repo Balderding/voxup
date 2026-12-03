@@ -67,13 +67,13 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             static DWORD last; static int waiting; static const int TW[] = { 62, 0, 0 };
             if (GetTickCount() - last > 2000) { last = GetTickCount(); waiting = inbox_waiting(); }
             nk_ext_row(ctx, 24, 3, TW); nk_label_colored(ctx, "Pictures", NK_TEXT_LEFT, DIM);
-            if (button(ctx, "The game's", !INBOX_ON, !busy)) inbox_show(0);
-            snprintf(lab, sizeof lab, waiting ? "Inbox (%d new)" : "Inbox", waiting);
-            if (button(ctx, lab, INBOX_ON, !busy)) {
-                int got = inbox_take(); char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\000.png", INBOX_SPR);
-                waiting = inbox_waiting();
-                if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
-                else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
+            {   struct nk_rect sb = nk_widget_bounds(ctx);      /* one click or one key each (G, I): pictures_set */
+                if (button(ctx, "The game's", !INBOX_ON, !busy)) pictures_set(0);
+                if (nk_input_is_mouse_hovering_rect(&ctx->input, sb)) nk_ext_tooltip(ctx, "The game's own pictures (G)");
+                snprintf(lab, sizeof lab, waiting ? "Inbox (%d new)" : "Inbox", waiting);
+                sb = nk_widget_bounds(ctx);
+                if (button(ctx, lab, INBOX_ON, !busy)) { pictures_set(1); waiting = inbox_waiting(); }
+                if (nk_input_is_mouse_hovering_rect(&ctx->input, sb)) nk_ext_tooltip(ctx, "The pictures sent from pixelhunter; new ones are taken in first (I)");
             }
             if (INBOX_ON) {      /* the kept inbox pictures' credits, one click (C); only here: the game's folders never get it */
                 static const int CW[] = { 62, 0 }; struct nk_rect cb; nk_ext_row(ctx, 24, 2, CW); nk_spacing(ctx, 1);

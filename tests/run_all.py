@@ -263,6 +263,13 @@ def t_switch():
     run(T, ["--inbox", "--inbox-dir", sb, "--fake-draw", "200", "--draw", A.model, "1", "--keep", "--switch", "--switch", "--undo"])
     kt = os.path.join(sb, "inbox-set", "pick", "keep.txt")
     report("undo after switching back works in its own set", os.path.exists(kt) and "UNDONE" in open(kt, encoding="utf-8").read() and tree(g) == g0)
+    # item 13: the I and G keys pressed through the window (the --switch runs above press them too, after the keeps)
+    T, g, sb = setup("sw_keys")
+    log_i = run(T, ["4", "--inbox-dir", sb, "--key", "73"])
+    log_g = run(T, ["--inbox", "--inbox-dir", sb, "--key", "71"])
+    ok_i = "[selftest] key 73 pressed" in log_i and "the inbox set shown" in log_i.split("key 73 pressed")[-1]
+    ok_g = "[selftest] key 71 pressed" in log_g and "the game's sprites shown" in log_g.split("key 71 pressed")[-1]
+    report("keys I and G switch the set (I takes new inbox pictures first)", ok_i and ok_g and " ERR " not in log_i + log_g, "I %s, G %s" % (ok_i, ok_g))
 
 
 def t_keys():
@@ -273,7 +280,7 @@ def t_keys():
     line = ([l.split("key list: ", 1)[1] for l in log.splitlines() if "[selftest] key list: " in l] or [""])[-1]
     want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
             "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
-            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "C: write", "F1..F12: presets")
+            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "F1..F12: presets")
     missing = [w for w in want if w not in line]
     q = os.path.join(T, "pick-selftest", "queue.txt")
     queued = os.path.exists(q) and "4" in open(q).read().split()

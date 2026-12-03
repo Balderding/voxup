@@ -690,7 +690,7 @@ static int gui(int argc, char **argv) {
             if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
             if (!test_keep && test_credits && (test_credits > 1 || !test_undo)) { write_credits(); test_credits--; continue; }   /* --credits: after the keeps, then after the undos */
             if (!test_keep && test_churn) { TEST_NOMERGE = 1; S.opt.dither_amt = (S.opt.dither_amt + 1) % 100; opt_check(); TEST_NOMERGE = 0; if (!--test_churn) vlog(VLOG_INFO, "selftest", "--churn: done"); continue; }
-            if (!test_keep && test_switch) { vlog(VLOG_INFO, "selftest", "--switch: to %s", INBOX_ON ? "the game's set" : "the inbox set"); inbox_show(!INBOX_ON); test_switch--; continue; }
+            if (!test_keep && test_switch) { int kk = INBOX_ON ? 'G' : 'I'; vlog(VLOG_INFO, "selftest", "--switch: key %c, to %s", kk, INBOX_ON ? "the game's set" : "the inbox set"); hotkey(kk); test_switch--; continue; }   /* as the I / G keys do it */
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
             if (test_keep && S.sel >= 0) {
                 static char g0[MAX_PATH], g1[MAX_PATH];

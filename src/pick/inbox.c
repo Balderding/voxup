@@ -195,6 +195,17 @@ static void inbox_show(int on) {
     if (S.nlist) choose(0);
     vlog(VLOG_INFO, "inbox", "%s: %d items", on ? "the inbox set shown" : "the game's sprites shown", S.nlist);
 }
+/* the Pictures switch: the buttons and the keys (I: the inbox set, G: the game's; review item 13) go this one way.
+   The inbox one takes new pictures in first (also when it is shown already). inbox_show keeps the queue in its own
+   set and the undo stacks are tagged with their set (38caac2), so a key switch is as safe as a click. */
+static void pictures_set(int on) {
+    if (S.busy) { status("A round is drawing: switch when it is done (Esc stops it)."); return; }
+    if (!on) { if (INBOX_ON) inbox_show(0); else status("The game's pictures are shown already."); return; }
+    {   int got = inbox_take(); char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\000.png", INBOX_SPR);
+        if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
+        else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
+    }
+}
 /* ---------------------------------------------------------------- Write credits (C, or the button under Pictures while
    the inbox set is shown): CREDITS.txt beside the kept inbox pictures and their NNN.LICENSE.txt files, in GAMEDIRS[0]
    (keep.c copies each licence there and nowhere else; it is the set's own kept folder, out\inbox-set\kept). Only while

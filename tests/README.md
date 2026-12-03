@@ -49,5 +49,5 @@ lines with `-` in place of the hash, then run `voxup --goldenmake IN OUT` once w
 | indexed | the indexed keep, the EGA order, export and the RGBA fallback (and the game's reader) |
 | licence | the inbox licence lock on 20 planted files, and a licence that arrives late |
 | sandbox | self-tests never touch the real `out\inbox` |
-| switch | undo and the queue stay in their own set (game / inbox) |
+| switch | undo and the queue stay in their own set (game / inbox), switching with the I / G keys; I and G pressed through the window switch the set |
 | credits | Write credits (C): three planted sidecars (CC-BY with author and address, CC0, OGA-BY) kept, `CREDITS.txt` read back (ASCII, CRLF, each once, CC0 apart); one keep undone and the file written again without it; refused while the game's set is shown |
