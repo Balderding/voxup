@@ -426,6 +426,50 @@ def orig(it):
     return np.asarray(Image.open(os.path.join(A.sprites, "%03d.png" % it)).convert("RGBA"))
 
 
+def made_sprite(it, ring, noise):
+    """a 32 x 32 kept sprite for item it: a disc in its original's two commonest colours with a black outline ring
+    pixels thick; noise: that many lone pixels in a colour none of the originals use"""
+    import numpy as np
+    o = orig(it); op = o[..., 3] >= 128; cols = {}
+    for px in o[op][:, :3]:
+        t = tuple(int(v) for v in px)
+        if t != (0, 0, 0): cols[t] = cols.get(t, 0) + 1
+    c = sorted(cols, key=lambda k: -cols[k])[:2]
+    y, x = np.mgrid[0:32, 0:32]; r = np.hypot(x - 15.5, y - 15.5)
+    a = np.zeros((32, 32, 4), np.uint8)
+    a[r < 13] = c[0] + (255,); a[(r < 13) & (y > 15)] = c[1] + (255,)
+    inside = r < 13
+    for _ in range(ring):          # the outline: the shape's edge ring (a clear 4-neighbour), ring times inwards
+        p = np.pad(inside, 1); edge = inside & ~(p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:])
+        a[edge] = (0, 0, 0, 255); inside = inside & ~edge
+    if noise:
+        pal = set()
+        for f in os.listdir(A.sprites):
+            if f.endswith(".png"):
+                q = orig(int(f[:3])) if f[:3].isdigit() else None
+                if q is not None and q.shape[:2] == (16, 16): pal |= {tuple(int(v) for v in p) for p in q[q[..., 3] >= 128][:, :3]}
+        odd = next((v, 7, 200) for v in range(1, 255) if (v, 7, 200) not in pal)
+        n = 0
+        for yy in range(6, 26, 3):
+            for xx in range(6, 26, 3):
+                if inside[yy, xx] and n < noise: a[yy, xx] = odd + (255,); n += 1
+    return a
+
+
+def t_setcheck():
+    """the set check (review 17): a sandbox set of 7 kept sprites; six keep the set's rules (one-pixel outline, no lone
+    pixels, the originals' colours), one planted bad (2-pixel outline, lone pixels in a colour no original uses). The bad
+    one must be marked for all three reasons, the clean ones not at all; the page's picture is kept as setcheck.bmp"""
+    T = folder("setcheck"); clean = [1, 2, 3, 5, 6, 7]; bad = 4
+    kept = {it: made_sprite(it, 1, 0) for it in clean}; kept[bad] = made_sprite(bad, 2, 30)
+    plant_kept(T, kept)
+    log = run(T, ["4", "--key", "86"]); shutil.copy(os.path.join(T, "shot.bmp"), os.path.join(T, "setcheck.bmp"))
+    marks = [l.split("[setcheck] ")[1] for l in log.splitlines() if "[setcheck] " in l and " marked:" in l]
+    want = [m for m in marks if m.startswith("%03d marked: thick lone colours " % bad)]
+    ok = len(marks) == 1 and len(want) == 1 and "[setcheck] 7 kept, 1 marked" in log
+    report("set check: the planted bad sprite marked (outline, lone, colours), the clean ones not", ok, "; ".join(marks)[:200] or "nothing marked")
+
+
 def t_overview():
     """the kept-set page (review 16, V): 8 planted keeps (the originals doubled) all shown; the page's picture differs
     from the window's; the set folder is not changed by it; V then Esc gives the window back as it was"""
@@ -440,7 +484,7 @@ def t_overview():
     report("V: the kept-set page shows every kept sprite, changes nothing, Esc shuts it", bool(ok), "log %s" % ("ok" if "8 kept shown" in log else "MISSING the line"))
 
 
-CHECKS = {"blink": t_blink, "overview": t_overview, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
+CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits}
 
 

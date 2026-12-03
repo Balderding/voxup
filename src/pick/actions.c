@@ -150,7 +150,7 @@ static void uncull(void) {
    with a score each: shape (how much of the sprite and the original's box at this size cover each other), colour
    (the mean distance of each pixel from the original's nearest colour), lone (pixels of a colour no neighbour has) */
 /* ref: the shape to match (the original 16 x 16, or the upright picture 32 x 32 for a drawing made from it) */
-static void score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
+static int score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
     int x, y, both = 0, any = 0, lone = 0, cnt = 0, i, np = 0; double cerr = 0; unsigned char pal[256][3];
     for (i = 0; i < 256; i++) if (S.orig[i * 4 + 3] >= 128 && np < 256) { pal[np][0] = S.orig[i * 4]; pal[np][1] = S.orig[i * 4 + 1]; pal[np][2] = S.orig[i * 4 + 2]; np++; }
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
@@ -167,6 +167,7 @@ static void score_sprite(const unsigned char *spr, int W, int H, const unsigned 
         int col = cnt ? (int)(cerr / cnt + 0.5) : 0, lp = cnt ? (lone * 100 + cnt / 2) / cnt : 0, fit = any ? both * 100 / any : 0;
         if (col) snprintf(o, (size_t)n, "fit %d%%  col %d  lone %d%%", fit, col, lp);
         else snprintf(o, (size_t)n, "fit %d%%  lone %d%%", fit, lp);
+        return lp;        /* lone per 100 pixels: the set check uses it too (review 17) */
     }
 }
 static void compare_make(Shot *s) {

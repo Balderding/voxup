@@ -4,9 +4,65 @@
    A kept sprite is the set's first kept folder's NNN.png (GAMEDIRS[0]), else its newest export\NNN_*.png (a keep bigger
    than the game takes). An item marked kept whose picture is gone is counted, not shown. */
 #define OV_KMAX 64                  /* a kept sprite is shown up to 64 x 64 (2x up to 128); a bigger one is left out */
-typedef struct { int item, kw, kh; HBITMAP o1, o2, k1, k2; } OvCell;
-static struct { int open, n, gone, big, kmw, kmh; OvCell c[512]; } OV;
+typedef struct { int item, kw, kh; HBITMAP o1, o2, k1, k2; int thick10, lone, off; unsigned bad; char why[300]; } OvCell;
+static struct { int open, n, gone, big, kmw, kmh, marked, lone_mid; OvCell c[512]; } OV;
 
+/* ---------------------------------------------------------------- the set check (review 17): a mark only, never a filter.
+   A kept sprite is marked (a gold frame, the reason on hover) when it breaks one of the set's rules:
+   - its outline is thicker than one pixel: the othin measure (thick = % of the black edge-ring pixels with a black
+     pixel behind them, as local\mix\thin_measure.py), above 1 % (the limit of PLAN-2026-12-01);
+   - it has many lone pixels: score_sprite's lone %, more than 1.5 x the set's median and at least 5 points over it
+     ("above the median" alone would mark half of any set);
+   - it has colours that are not in the set's palette: the colours of all the set's originals, plus black (the
+     outline's). */
+enum { SC_THICK = 1, SC_LONE = 2, SC_PAL = 4 };
+#define SC_HASH (1 << 18)
+static unsigned SC_PALSET[SC_HASH];            /* rgb + 1, open addressing; 0 empty */
+static void sc_pal_add(unsigned rgb) { unsigned h = (rgb * 2654435761u) >> 14; while (SC_PALSET[h & (SC_HASH - 1)] && SC_PALSET[h & (SC_HASH - 1)] != rgb + 1) h++; SC_PALSET[h & (SC_HASH - 1)] = rgb + 1; }
+static int sc_pal_has(unsigned rgb) { unsigned h = (rgb * 2654435761u) >> 14; while (SC_PALSET[h & (SC_HASH - 1)]) { if (SC_PALSET[h & (SC_HASH - 1)] == rgb + 1) return 1; h++; } return 0; }
+static void sc_palette(void) {                 /* the set's palette: every original's colours, and black */
+    int i, j, w, h; char p[MAX_PATH]; unsigned char *d;
+    memset(SC_PALSET, 0, sizeof SC_PALSET); sc_pal_add(0);
+    for (i = 0; i < S.nlist; i++) {
+        snprintf(p, sizeof p, "%s\\%03d.png", P_SPRITES, S.list[i]);
+        if (!(d = load_rgba(p, &w, &h))) continue;
+        for (j = 0; j < w * h; j++) if (d[j * 4 + 3] >= 128) sc_pal_add((unsigned)d[j * 4] << 16 | (unsigned)d[j * 4 + 1] << 8 | d[j * 4 + 2]);
+        stbi_image_free(d);
+    }
+}
+/* the othin measure, x 10: % of the edge ring's black pixels (the ring: covered, with a clear 4-neighbour or on the
+   border) that have a black pixel off the ring beside them */
+static int sc_thick10(const unsigned char *a, int w, int h) {
+    int x, y, eb = 0, both = 0;
+    #define OP(xx, yy) ((xx) >= 0 && (yy) >= 0 && (xx) < w && (yy) < h && a[((yy) * w + (xx)) * 4 + 3] >= 128)
+    #define BK(xx, yy) (OP(xx, yy) && !a[((yy) * w + (xx)) * 4] && !a[((yy) * w + (xx)) * 4 + 1] && !a[((yy) * w + (xx)) * 4 + 2])
+    #define EDGE(xx, yy) (OP(xx, yy) && (!OP((xx) - 1, yy) || !OP((xx) + 1, yy) || !OP(xx, (yy) - 1) || !OP(xx, (yy) + 1)))
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        int d, behind = 0; static const int D[4][2] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+        if (!EDGE(x, y) || !BK(x, y)) continue;
+        eb++;
+        for (d = 0; d < 4; d++) { int u = x + D[d][0], v = y + D[d][1]; if (BK(u, v) && !EDGE(u, v)) behind = 1; }
+        both += behind;
+    }
+    #undef OP
+    #undef BK
+    #undef EDGE
+    return eb ? (both * 1000 + eb / 2) / eb : 0;
+}
+static int sc_cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+static void sc_judge(void) {                   /* after every cell is measured: the median, then the marks */
+    int i, v[512]; OV.marked = 0;
+    for (i = 0; i < OV.n; i++) v[i] = OV.c[i].lone;
+    if (OV.n) { qsort(v, (size_t)OV.n, sizeof v[0], sc_cmp); OV.lone_mid = v[OV.n / 2]; } else OV.lone_mid = 0;
+    for (i = 0; i < OV.n; i++) {
+        OvCell *c = &OV.c[i]; size_t l; c->bad = 0; c->why[0] = 0;
+        if (c->thick10 > 10) { c->bad |= SC_THICK; l = strlen(c->why); snprintf(c->why + l, sizeof c->why - l, "%sthe outline is 2 pixels thick in places (%d.%d %% of its black edge)", l ? "; " : "", c->thick10 / 10, c->thick10 % 10); }
+        if (2 * c->lone > 3 * OV.lone_mid && c->lone >= OV.lone_mid + 5) { c->bad |= SC_LONE; l = strlen(c->why); snprintf(c->why + l, sizeof c->why - l, "%smany lone pixels: %d %% (the set's middle is %d %%)", l ? "; " : "", c->lone, OV.lone_mid); }
+        if (c->off) { c->bad |= SC_PAL; l = strlen(c->why); snprintf(c->why + l, sizeof c->why - l, "%s%d pixel%s in colours none of the set's originals use", l ? "; " : "", c->off, c->off > 1 ? "s" : ""); }
+        if (c->bad) { OV.marked++; vlog(VLOG_INFO, "setcheck", "%03d marked:%s%s%s (%s)", c->item, c->bad & SC_THICK ? " thick" : "", c->bad & SC_LONE ? " lone" : "", c->bad & SC_PAL ? " colours" : "", c->why); }
+    }
+    vlog(VLOG_INFO, "setcheck", "%d kept, %d marked (lone median %d %%)", OV.n, OV.marked, OV.lone_mid);
+}
 
 static void ov_free(void) {
     int i;
@@ -25,7 +81,7 @@ static int ov_kept_path(int k, char *p, int n) {
 }
 static void ov_build(void) {
     int i; char p[MAX_PATH];
-    ov_free(); OV.kmw = OV.kmh = 16;
+    ov_free(); OV.kmw = OV.kmh = 16; sc_palette();
     for (i = 0; i < S.nlist; i++) {
         int k = S.list[i], w, h, ow, oh; unsigned char *d, *o; OvCell *c;
         if (!S.kept[k]) continue;
@@ -34,10 +90,13 @@ static void ov_build(void) {
         snprintf(p, sizeof p, "%s\\%03d.png", P_SPRITES, k);
         if (!(o = load_rgba(p, &ow, &oh)) || ow != 16 || oh != 16) { if (o) stbi_image_free(o); stbi_image_free(d); OV.gone++; continue; }
         c = &OV.c[OV.n++]; c->item = k; c->kw = w; c->kh = h;
+        {   char sc[64]; int j; c->thick10 = sc_thick10(d, w, h); c->lone = score_sprite(d, w, h, o, 16, sc, sizeof sc); c->off = 0;
+            for (j = 0; j < w * h; j++) if (d[j * 4 + 3] >= 128 && !sc_pal_has((unsigned)d[j * 4] << 16 | (unsigned)d[j * 4 + 1] << 8 | d[j * 4 + 2])) c->off++; }
         c->o1 = mkbmp(o, 16, 16, 1, 0); c->o2 = mkbmp(o, 16, 16, 2, 0); c->k1 = mkbmp(d, w, h, 1, 0); c->k2 = mkbmp(d, w, h, 2, 0);
         if (w > OV.kmw) OV.kmw = w; if (h > OV.kmh) OV.kmh = h;
         stbi_image_free(o); stbi_image_free(d);
     }
+    sc_judge();
     vlog(VLOG_INFO, "overview", "%s: %d kept shown, %d without a picture, %d bigger than %d", INBOX_ON ? "the inbox set" : "the game's set", OV.n, OV.gone, OV.big, OV_KMAX);
 }
 static int ov_is_open(void) { return OV.open; }
@@ -56,6 +115,10 @@ static void overview_frame(struct nk_context *ctx, int W, int H) {
     if (OV.gone || OV.big) {
         snprintf(lab, sizeof lab, "%d marked kept but without a picture; %d bigger than %d x %d left out.", OV.gone, OV.big, OV_KMAX, OV_KMAX);
         nk_ext_wrap_label(ctx, lab, DIM, W - 40); }
+    if (OV.marked) {
+        snprintf(lab, sizeof lab, "%d framed in gold by the set check: hover one for why. A mark only: nothing is hidden or changed.", OV.marked);
+        nk_ext_wrap_label(ctx, lab, GOLD, W - 40); }
+    else if (OV.n) nk_ext_wrap_label(ctx, "The set check marks nothing: every kept sprite keeps the set's rules.", DIM, W - 40);
     /* a cell: the name, then [original 1x][kept 1x] | [original 2x][kept 2x], the pictures on one base line */
     cw = 8 + 16 + gap + OV.kmw + 16 + 32 + gap + 2 * OV.kmw + 8; if (cw < 150) cw = 150;
     chh = 22 + (2 * OV.kmh > 32 ? 2 * OV.kmh : 32) + 22;
@@ -81,8 +144,10 @@ static void overview_frame(struct nk_context *ctx, int W, int H) {
             im = nkimg(c->k2, 2 * c->kw, 2 * c->kh); nk_draw_image(cv, nk_rect(x, base - 2 * c->kh, (float)(2 * c->kw), (float)(2 * c->kh)), &im, nk_rgb(255, 255, 255));
             nk_draw_text(cv, nk_rect(b.x + 8, base + 3, 60, 18), "1x", 2, f, nk_rgb(40, 42, 50), DIM);
             nk_draw_text(cv, nk_rect(b.x + 8 + 16 + gap + OV.kmw + 16, base + 3, 60, 18), "2x", 2, f, nk_rgb(40, 42, 50), DIM);
+            if (c->bad) nk_stroke_rect(cv, nk_rect(b.x + 1, b.y + 1, b.w - 2, b.h - 2), 0, 2, GOLD);     /* the set check's mark */
             if (nk_input_is_mouse_hovering_rect(&ctx->input, b)) {
-                snprintf(lab, sizeof lab, "%03d %s: the original, then the kept one (%d x %d); 1x, then 2x", c->item, S.name[c->item], c->kw, c->kh);
+                if (c->bad) snprintf(lab, sizeof lab, "%03d: %s", c->item, c->why);
+                else snprintf(lab, sizeof lab, "%03d %s: the original, then the kept one (%d x %d); 1x, then 2x", c->item, S.name[c->item], c->kw, c->kh);
                 nk_ext_tooltip(ctx, lab); }
         }
         nk_group_end(ctx);
