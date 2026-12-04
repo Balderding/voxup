@@ -416,7 +416,7 @@ static void ini_first(void) {
         "# where Get puts the model files (several GB each): voxup makes this folder\r\n"
         "model_files = %s\\model-files\r\n"
         "# optional: where Keep also writes NNN.png (may repeat); without it keeps go to out\\pick\\export\r\n"
-        "# game = C:\\path\\to\\game\\sprites\r\n", EXEDIR);
+        "# game = <the game's sprites folder>\r\n", EXEDIR);
     if (write_all(p, t, strlen(t))) vlog(VLOG_INFO, "ini", "first start: wrote %s", p);
 }
 /* Windows' own folder picker; the self-test gives the answer itself (--pick-folder DIR) */
