@@ -84,11 +84,29 @@ static unsigned char *make_input(int item) {
     free(png.p);
     return pic;
 }
-/* the picture sent to ComfyUI once per item and Draw-from choice */
+/* the picture sent to ComfyUI: sent again whenever it is another picture. Its key is the picture itself (a hash of the
+   1024 x 1024 pixels), not the item's number: the inbox set's 005 is not the game's 005, and an upright Remake or
+   another Draw from gives another picture too (review 12-03, w1a item 1). choose() and inbox_show() forget it as well */
+static int TEST_FAKEUP;      /* self-test --upload-check: the upload is logged, not sent (no ComfyUI) */
+static unsigned long long pic_hash(const unsigned char *p, size_t n) {
+    unsigned long long h = 1469598103934665603ull; size_t i;
+    for (i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
+    return h;
+}
 static int upload_input(int item) {
-    char hdr[200], bnd[40], nm[64]; unsigned char *pic; Buf png = { 0 }, body = { 0 }, res = { 0 }; int code;
-    if (S.upitem == item && S.upfrom == S.from && S.upname[0]) return 1;
+    char hdr[200], bnd[40], nm[64]; unsigned char *pic; Buf png = { 0 }, body = { 0 }, res = { 0 }; int code; unsigned long long h;
     if (!(pic = make_input(item))) return 0;
+    h = pic_hash(pic, 1024 * 1024 * 3);
+    if (S.upitem == item && S.uphash == h && S.upname[0]) {
+        free(pic);
+        vlog(VLOG_INFO, "upload", "%03d (%s, from %s): the same picture as last time, not sent again", item, INBOX_ON ? "inbox set" : "game set", FROM_NAMES[S.from]);
+        return 1;
+    }
+    if (TEST_FAKEUP) {
+        free(pic); snprintf(S.upname, sizeof S.upname, "voxup_%03d.png", item); S.upitem = item; S.uphash = h;
+        vlog(VLOG_INFO, "upload", "%03d (%s, from %s): sent, picture %016llx", item, INBOX_ON ? "inbox set" : "game set", FROM_NAMES[S.from], h);
+        return 1;
+    }
     stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
     free(pic);
     snprintf(bnd, sizeof bnd, "voxupBoundary%08x", (unsigned)GetTickCount());
@@ -100,7 +118,8 @@ static int upload_input(int item) {
     { wchar_t wh[200]; MultiByteToWideChar(CP_UTF8, 0, hdr, -1, wh, 200); code = http(L"POST", "/upload/image", body.p, (DWORD)body.n, wh, &res, 60000); }
     free(png.p); free(body.p);
     if (code != 200 || !jstr((char *)res.p, "name", S.upname, sizeof S.upname)) { status("ComfyUI did not take the picture (HTTP %d)", code); free(res.p); return 0; }
-    free(res.p); S.upitem = item; S.upfrom = S.from;
+    free(res.p); S.upitem = item; S.uphash = h;
+    vlog(VLOG_INFO, "upload", "%03d (%s, from %s): sent, picture %016llx", item, INBOX_ON ? "inbox set" : "game set", FROM_NAMES[S.from], h);
     return 1;
 }
 /* the model's graph (models\ID.json) with its blanks filled: "@IMAGE@" the uploaded picture, "@PROMPT@" the prompt,

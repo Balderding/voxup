@@ -273,6 +273,29 @@ def t_switch():
     report("keys I and G switch the set (I takes new inbox pictures first)", ok_i and ok_g and " ERR " not in log_i + log_g, "I %s, G %s" % (ok_i, ok_g))
 
 
+def inbox_sb(T, src="059.png", name="shield"):
+    """a sandbox inbox in T with one sent picture (CC0), sent a while ago"""
+    sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox"))
+    shutil.copy(os.path.join(A.sprites, src), os.path.join(sb, "inbox", name + ".png"))
+    open(os.path.join(sb, "inbox", name + ".LICENSE.txt"), "w").write("License     : CC0\n")
+    aged(os.path.join(sb, "inbox"))
+    return sb
+
+
+def t_upload():
+    """w1a item 1: ComfyUI's picture is keyed on the picture, not the item's number: the inbox set's 000 after the
+    game's 000 (same Draw from) is sent again; the same item twice is not"""
+    def ups(log): return [l.split("[upload] ", 1)[1] for l in log.splitlines() if "[upload] " in l]
+    T = folder("upload"); sb = inbox_sb(T)
+    u = ups(run(T, ["0", "--from", "original", "--inbox-dir", sb, "--upload-check", "--switch"]))   # the same Draw from in both sets
+    frm = [x.split("from ", 1)[1].split(")")[0] for x in u]
+    ok1 = len(u) == 2 and u[0].startswith("000 (game set,") and ": sent, picture" in u[0] and u[1].startswith("000 (inbox set,") and ": sent, picture" in u[1] and frm[0] == frm[1] and u[0].split("picture ")[1] != u[1].split("picture ")[1]
+    T = folder("upload2")
+    u2 = ups(run(T, ["0", "--upload-check"]))
+    ok2 = len(u2) == 2 and ": sent, picture" in u2[0] and "not sent again" in u2[1]
+    report("upload: the inbox set's 000 is sent again after the game's 000; the same picture is not", ok1 and ok2, " / ".join(u + u2))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -617,7 +640,7 @@ def t_gyface():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay}
 

@@ -192,7 +192,7 @@ static struct {
     unsigned char orig[16 * 16 * 4], tool[32 * 32 * 4], up[32 * 32 * 4];
     unsigned char upfit[16 * 16 * 4];           /* the upright picture's box at 16 x 16, in the original's colours */
     unsigned char upfit32[32 * 32 * 4];         /* the same box at 32 x 32, exact (not snapped to the 16 grid; A17) */
-    int has_up, from, upfrom;                   /* an upright picture found; what the models are given (FROM_*) */
+    int has_up, from;                           /* an upright picture found; what the models are given (FROM_*) */
     /* the upright picture: hand-made (an upright = folder) or made here (NNN\upright.png, settings in NNN\upright.txt) */
     int up_hand, up_mode, up_style, up_slim;    /* UPM_*, 0 classic / 1 centred, UP_SLIM_* */
     double up_turn; char up_note[80];           /* the turn it was made with; why there is none */
@@ -209,7 +209,7 @@ static struct {
     char keptinfo[200];
     volatile LONG busy, stop; int drawing_round;
     CRITICAL_SECTION cs; char status[600];
-    HWND wnd; HANDLE comfy, job; int upitem; char upname[128];
+    HWND wnd; HANDLE comfy, job; int upitem; char upname[128]; unsigned long long uphash;   /* the picture ComfyUI has: its item (-1: none), name, pixels' hash */
     int engine; char sdstep[40];                /* 0: models with sd lines drawn by the built-in engine, 1: all by ComfyUI */
     /* 2026-11-21, fewer clicks: keys (none while a text box is typed in), the item filter, the queue, presets,
        the item's own settings, the Compare tab, each picture's progress */
@@ -497,7 +497,7 @@ static float dpi_of(HWND w) {
 #include "pick/gy_frame.c"
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
-    int test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
+    int test_upload = 0, test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
     int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -513,6 +513,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--churn") && i + 1 < argc) test_churn = atoi(argv[++i]);              /* after the keeps: that many setting changes, each its own undo entry */
             else if (!strcmp(argv[i], "--undos") && i + 1 < argc) test_undo += atoi(argv[++i]);              /* Ctrl+Z that many times (after the keeps) */
             else if (!strcmp(argv[i], "--switch")) test_switch++;                                         /* after the keeps, before the undos: the other set shown */
+            else if (!strcmp(argv[i], "--upload-check")) test_upload = 1;                             /* the models' picture "sent" (logged, no ComfyUI) twice: before and after --switch */
             else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                   /* "Keep writes an indexed PNG" on */
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
             else if (!strcmp(argv[i], "--quit-loading")) test_quit_loading = 1;    /* close the window while a model loads */
@@ -730,6 +731,7 @@ static int gui(int argc, char **argv) {
             if (test_keep && S.sel >= 0 && S.nr) vlog(VLOG_INFO, "selftest", "Keep on picture %d: %s seed %u%s", S.sel + 1, S.m[S.r[S.cur].s[S.sel].model].id, S.r[S.cur].s[S.sel].seed, S.r[S.cur].s[S.sel].hid ? " (THROWN OUT)" : "");
             if (!test_keep && test_credits && (test_credits > 1 || !test_undo)) { write_credits(); test_credits--; continue; }   /* --credits: after the keeps, then after the undos */
             if (!test_keep && test_churn) { TEST_NOMERGE = 1; S.opt.dither_amt = (S.opt.dither_amt + 1) % 100; opt_check(); TEST_NOMERGE = 0; if (!--test_churn) vlog(VLOG_INFO, "selftest", "--churn: done"); continue; }
+            if (!test_keep && (test_upload == 1 || (test_upload == 2 && !test_switch))) { TEST_FAKEUP = 1; upload_input(S.item); TEST_FAKEUP = 0; test_upload++; continue; }
             if (!test_keep && test_switch) { int kk = INBOX_ON ? 'G' : 'I'; vlog(VLOG_INFO, "selftest", "--switch: key %c, to %s", kk, INBOX_ON ? "the game's set" : "the inbox set"); hotkey(kk); test_switch--; continue; }   /* as the I / G keys do it */
             if (!test_keep && test_undo) { undo_any(); test_undo--; continue; }
             if (test_keep && S.sel >= 0) {

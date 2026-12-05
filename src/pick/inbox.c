@@ -189,6 +189,7 @@ static void inbox_show(int on) {
         N_GAME = GAME_PATHS.ngame;
     }
     INBOX_ON = on; mkdirs(WORK); queue_load();
+    S.upitem = -1;                     /* ComfyUI's picture is the other set's: never drawn from again */
     for (k = 0; k < 512; k++) { S.name[k][0] = 0; free(S.desc[k]); S.desc[k] = NULL; }
     load_names(); for (k = 0; k < N_DESC; k++) load_desc(P_DESC[k]);
     scan_items(); S.pos = 0;
