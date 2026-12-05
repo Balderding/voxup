@@ -614,6 +614,40 @@ def t_gyface():
     report("--face guicy: every text colour at least 4.5 : 1", bool(low) and ", 0 below 4.5" in low[0] and "BELOW" not in log, low[0].split("[contrast] ")[1] if low else "no contrast line")
     T = fresh("gyface_ini", "face = guicy\n"); log = run(T, ["4"]); log2 = run(T, ["4", "--face", "nuklear"])
     report("voxup.ini face = guicy chooses it; --face nuklear on the command line wins", "(GUICy face," in log and "GUICy" not in log2 and "wrote" in log2)
+    # the GUICy face as the Nuklear one: hold B swaps the pictures (right panel only), V opens the kept-set page
+    # (the set check's gold frame on the planted bad sprite), the key list shown is made from the key table
+    G = ["4", "--face", "guicy"]
+    T = fresh("gyface_blink"); shot = os.path.join(T, "shot.bmp"); px = []
+    for i, extra in enumerate(([], [], [], ["--key", "66"])):
+        log = run(T, G + extra); px.append(bmp_px(shot)); shutil.copy(shot, os.path.join(T, "blink-%d.bmp" % i))
+    diff = (px[3] != px[2]).any(2); cols = diff.any(0).nonzero()[0]
+    steady = (px[1] == px[2]).all()
+    right = cols.size > 0 and cols.min() > px[2].shape[1] - 360
+    report("--face guicy: hold B swaps the chosen sprite and the original (right panel only)", bool(steady and right and "B held: the original in the chosen" in log),
+           "steady %s, %d columns differ from x=%s" % (steady, cols.size, cols.min() if cols.size else "-"))
+    def gold_run(a):          # the longest run of the set check's gold (230, 200, 110) along one row of the picture
+        import numpy as np
+        m = (np.abs(a - np.array([230, 200, 110])) <= 6).all(2).astype(np.int8); best = 0
+        for row in m:
+            if not row.any(): continue
+            d = np.diff(np.concatenate(([0], row, [0]))); s, e = (d == 1).nonzero()[0], (d == -1).nonzero()[0]
+            best = max(best, int((e - s).max()))
+        return best
+    T = folder("gyface_set"); clean = [1, 2, 3, 5, 6, 7]; bad = 4
+    kept = {it: made_sprite(it, 1, 0) for it in clean}; kept[bad] = made_sprite(bad, 2, 30)
+    plant_kept(T, kept); shot = os.path.join(T, "shot.bmp")
+    run(T, G); run(T, G); plain = bmp_px(shot)          # the second: the first start writes pick.ini
+    log = run(T, G + ["--key", "86"]); page = bmp_px(shot); shutil.copy(shot, os.path.join(T, "overview.bmp"))
+    run(T, G + ["--key", "86", "--key", "27"]); shut = bmp_px(shot)           # V, then Esc: the window as before
+    gp, gw = gold_run(page), gold_run(plain)
+    ok = "the game's set: 7 kept shown" in log and "[setcheck] 7 kept, 1 marked" in log and gp >= 100 and gw < 100 and (shut == plain).all()
+    report("--face guicy: V opens the kept-set page, the bad sprite framed in gold, Esc shuts it", bool(ok),
+           "log %s, gold run %d px on the page, %d in the window, Esc back %s" % ("ok" if "7 kept shown" in log else "MISSING the line", gp, gw, bool((shut == plain).all())))
+    T = fresh("gyface_keys"); log = run(T, G + ["--keys-open"])
+    line = ([l.split("key list shown: ", 1)[1] for l in log.splitlines() if "GUICy face: key list shown: " in l] or [""])[-1]
+    want = ("V: the kept set", "hold B: the chosen one and the original swap", "Space / Ctrl+Enter: draw", "F1..F12: presets")
+    missing = [w for w in want if w not in line]
+    report("--face guicy: the key list shown is made from the key table (V and B in it)", line != "" and not missing, "missing %s" % missing if missing else "ok")
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
