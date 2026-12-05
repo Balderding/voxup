@@ -172,7 +172,7 @@ static int inbox_take(void) {
 }
 /* show the inbox set (on) or the game's sprites (off): the folders swapped, the names and items read again */
 static void inbox_show(int on) {
-    int i, k;
+    int i, k, was = S.item;
     if (on == INBOX_ON || S.busy) return;
     settings(1); stop_reshape();
     queue_save(); S.qrun = 0;          /* the queue is the set's own (WORK\queue.txt): saved here, the other set's read below */
@@ -193,6 +193,13 @@ static void inbox_show(int on) {
     for (k = 0; k < 512; k++) { S.name[k][0] = 0; free(S.desc[k]); S.desc[k] = NULL; }
     load_names(); for (k = 0; k < N_DESC; k++) load_desc(P_DESC[k]);
     scan_items(); S.pos = 0;
+    if (!S.nlist && on) {     /* no picture to show: back to the game's set, so its item never stands under the inbox's folders (w1a item 2) */
+        vlog(VLOG_WARN, "inbox", "the inbox set has no 16 x 16 pictures to show (%s): the game's set stays", INBOX_SPR);
+        inbox_show(0);
+        for (i = 0; i < S.nlist; i++) if (S.list[i] == was) { choose(i); break; }
+        status("The inbox set has no 16 x 16 pictures to show: the game's pictures stay.");
+        return;
+    }
     if (S.nlist) choose(0);
     vlog(VLOG_INFO, "inbox", "%s: %d items", on ? "the inbox set shown" : "the game's sprites shown", S.nlist);
 }

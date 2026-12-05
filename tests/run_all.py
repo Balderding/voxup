@@ -296,6 +296,36 @@ def t_upload():
     report("upload: the inbox set's 000 is sent again after the game's 000; the same picture is not", ok1 and ok2, " / ".join(u + u2))
 
 
+def png_rgba(path, w, h):
+    """a plain red RGBA PNG of w x h"""
+    def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    raw = b"".join(b"\0" + b"\xff\0\0\xff" * w for _ in range(h))
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def kept_004(sb):
+    """a keep of 004 written under the inbox set's work folder (its keep.txt, or 004 kept.txt)"""
+    kt = os.path.join(sb, "inbox-set", "pick", "keep.txt")
+    return os.path.exists(os.path.join(sb, "inbox-set", "pick", "004", "kept.txt")) or (os.path.exists(kt) and " 004 " in open(kt, encoding="utf-8", errors="replace").read())
+
+
+def t_inbox_skip():
+    """w1a item 2: voxup.ini skip = / items = are the game's numbers, never the inbox set's; an inbox set with nothing to
+    show goes back to the game's set, so Keep never puts a game item under the inbox set's folders"""
+    T = seeded("inskip_a"); sb = inbox_sb(T)
+    open(os.path.join(T, "voxup.ini"), "a", encoding="utf-8").write("skip = 0-3\n")
+    log = run(T, ["4", "--inbox", "--inbox-dir", sb, "--keep"])
+    bad_a = kept_004(sb)
+    ok_a = "the inbox set shown: 1 items" in log and not bad_a
+    T = seeded("inskip_b"); sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox")); os.makedirs(os.path.join(sb, "inbox-set", "sprites"))
+    png_rgba(os.path.join(sb, "inbox-set", "sprites", "000.png"), 32, 32)      # there, but not 16 x 16: nothing to show
+    log2 = run(T, ["4", "--inbox", "--inbox-dir", sb, "--keep"])
+    bad_b = kept_004(sb)
+    ok_b = "no 16 x 16 pictures to show" in log2 and "the game's sprites shown" in log2 and not bad_b and os.path.exists(os.path.join(T, "pick-selftest", "004", "kept.txt"))
+    report("inbox set: the game's skip = left out; an empty inbox set never keeps a game item into it", ok_a and ok_b,
+           "skip: %s, empty set: %s" % ("ok" if ok_a else "inbox-set kept 004" if bad_a else "not 1 item", "ok" if ok_b else "inbox-set kept 004" if bad_b else "not back to the game's set"))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -640,7 +670,7 @@ def t_gyface():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay}
 

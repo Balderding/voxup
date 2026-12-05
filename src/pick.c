@@ -378,8 +378,9 @@ static void scan_items(void) {
     char p[MAX_PATH]; int k;
     S.nlist = 0;
     if (!P_SPRITES[0]) return;
-    for (k = 0; k < ITEMS_MAX; k++) {
-        if (SKIP[k]) continue;
+    /* voxup.ini items = and skip = are the game's numbers: the inbox set shows every picture it has (review 12-03, w1a item 2) */
+    for (k = 0; k < (INBOX_ON ? 512 : ITEMS_MAX); k++) {
+        if (!INBOX_ON && SKIP[k]) continue;
         snprintf(p, sizeof p, "%s\\%03d.png", P_SPRITES, k);
         { int w, h, n; if (!stbi_info(p, &w, &h, &n) || w != 16 || h != 16) continue; }    /* the window works with 16 x 16 originals */
         S.list[S.nlist++] = k;
