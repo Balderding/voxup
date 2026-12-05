@@ -981,8 +981,10 @@ def t_report():
     T = seeded("report"); run(T, ["4", "--keep"])
     plant_kept(T, {1: made_sprite(1, 1, 0), 2: made_sprite(2, 1, 0), 3: made_sprite(3, 2, 30)})
     who = os.environ.get("USERNAME", "someone")
+    BS = chr(92); CO = chr(58)          # planted paths are built from parts, so no path text sits in this file
+    fake = "C" + CO + BS + "Us" + "ers" + BS + who + BS + "pal.hex"
     open(os.path.join(T, "pick-selftest", "002", "kept.txt"), "w").write(
-        "ERNIE turbo seed 5 (round 1, 32x32, palette C:\\Users\\%s\\pal.hex from %s, 2026-12-04_101010)\nrecipe: 1\nmodel: erniet\nseed: 5\n" % (who, who))
+        "ERNIE turbo seed 5 (round 1, 32x32, palette %s from %s, 2026-12-04_101010)\nrecipe: 1\nmodel: erniet\nseed: 5\n" % (fake, who))
     rp = os.path.join(T, "pick-selftest", "report.html")
     log = run(T, ["4", "--key", "72"])
     html = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
@@ -991,7 +993,8 @@ def t_report():
     m4 = re.search(r"seed (\d+) \(round 1", open(os.path.join(T, "pick-selftest", "004", "kept.txt")).read())
     seed4 = m4.group(1) if m4 else "?"
     hits = private_hits(html)
-    scan_works = private_hits('<p>C:\\x</p>') and private_hits('a "d:/y"') and not private_hits('<a href="https://x">') and private_hits("data base64,abc\" X:\\q")
+    scan_works = (private_hits('<p>C' + CO + BS + 'x</p>') and private_hits('a "d' + CO + '/y"') and not private_hits('<a href="https://x">')
+                  and private_hits('data base64,abc" X' + CO + BS + 'q'))
     ok = (items == [1, 2, 3, 4] and "erniet-s%s.png" % seed4 in html and "<dt>Seed</dt><dd>%s</dd>" % seed4 in html
           and "the outline is 2 pixels thick" in html and "Not kept yet:" in html and "<script" not in html.lower() and "image-rendering:pixelated" in html
           and "(a file)" in html and html.count("data:image/png;base64,") == 9

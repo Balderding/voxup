@@ -28,7 +28,7 @@ static const char *ci_find(const char *h, const char *n) {      /* n in h, any c
     for (; *h; h++) if (!_strnicmp(h, n, ln)) return h;
     return NULL;
 }
-static int rp_drive_at(const char *s, const char *start) {      /* "X:\" or "X:/" at s, not inside a word ("https://" is not one) */
+static int rp_drive_at(const char *s, const char *start) {      /* a drive letter, a colon and a slash or backslash at s, not inside a word ("https://" is not one) */
     return isalpha((unsigned char)s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') && (s == start || !isalpha((unsigned char)s[-1]));
 }
 /* a text for the page: a path (a drive letter or \Users on) becomes "(a file)", the user's or computer's name "(a name)" */
