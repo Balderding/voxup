@@ -3,8 +3,10 @@
 static int comfy_alive(void) { Buf b = { 0 }; int ok = http(L"GET", "/system_stats", NULL, 0, NULL, &b, 2000) == 200; free(b.p); return ok; }
 static int comfy_ready(void) {
     char cmd[2048], dir[MAX_PATH], logp[MAX_PATH]; STARTUPINFOA si; PROCESS_INFORMATION pi; SECURITY_ATTRIBUTES sa; HANDLE lg; int i;
+    /* ours, ended (it may have died in a job): its handle let go before a new one is started (w1a item 4) */
+    if (S.comfy && WaitForSingleObject(S.comfy, 0) != WAIT_TIMEOUT) { CloseHandle(S.comfy); S.comfy = NULL; }
     if (comfy_alive()) return 1;
-    if (S.comfy && WaitForSingleObject(S.comfy, 0) == WAIT_TIMEOUT) goto wait;     /* ours, still starting */
+    if (S.comfy) goto wait;     /* ours, still starting */
     if (!P_COMFY[0]) { status("Set comfy = (your ComfyUI folder) in voxup.ini beside voxup.exe, or start ComfyUI on port %d yourself.", PORT); return 0; }
     snprintf(dir, sizeof dir, "%s\\comfy", WORK);
     { char yaml[MAX_PATH + 40] = ""; if (P_YAML[0]) snprintf(yaml, sizeof yaml, "--extra-model-paths-config \"%s\" ", P_YAML);
@@ -198,10 +200,13 @@ static void make_prompt(const char *tmpl, const char *desc, char *o, int n) {
     o[i] = 0;
 }
 static void finish_shot(int item, int round, Shot *s, const void *pngb, size_t pngn);
+/* ComfyUI ended or stopped answering in the middle of a job: the round's other pictures are not sent to it (w1a item 4) */
+static volatile LONG COMFY_GONE;
+enum { COMFY_NO_ANSWER = 10 };      /* asks in a row with no answer at all: ComfyUI is taken as gone */
 /* one shot: the job sent, waited for, the picture fetched, made 32 x 32, saved */
 static void draw_one(int item, int round, Shot *s, const char *desc, const char *tmpl) {
     char prompt[12000], pid[80], fn[260], sub[260], ty[32], q[1200], a[600], b[600];
-    Buf g = { 0 }, res = { 0 }; int code, t;
+    Buf g = { 0 }, res = { 0 }; int code, t, fails = 0;
     make_prompt(tmpl, desc, prompt, sizeof prompt);
     graph(&g, s->model, S.upname, prompt, s->seed);
     code = http(L"POST", "/prompt", g.p, (DWORD)g.n, L"Content-Type: application/json", &res, 30000);
@@ -213,8 +218,20 @@ static void draw_one(int item, int round, Shot *s, const char *desc, const char 
     for (t = 0;; t++) {
         if (S.stop) { http(L"POST", "/interrupt", "", 0, NULL, NULL, 5000); s->st = ST_STOP; free(res.p); return; }
         if (t > 3000) { snprintf(s->err, sizeof s->err, "no picture after 20 minutes"); s->st = ST_FAIL; free(res.p); return; }
+        if (S.comfy && WaitForSingleObject(S.comfy, 0) != WAIT_TIMEOUT) {      /* the ComfyUI voxup started has ended */
+            snprintf(s->err, sizeof s->err, "ComfyUI stopped while drawing (see comfy.log in the work folder)");
+            vlog(VLOG_ERR, "comfy", "ComfyUI stopped while drawing %s seed %u: see %s\\comfy.log", S.m[s->model].id, s->seed, WORK);
+            InterlockedExchange(&COMFY_GONE, 1); s->st = ST_FAIL; free(res.p); return;
+        }
         snprintf(q, sizeof q, "/history/%s", pid);
-        if (http(L"GET", q, NULL, 0, NULL, &res, 10000) == 200 && strstr((char *)res.p, pid)) break;
+        code = http(L"GET", q, NULL, 0, NULL, &res, 10000);
+        if (code == 200 && strstr((char *)res.p, pid)) break;
+        fails = code ? 0 : fails + 1;       /* 0: no answer at all (not reached, or the line cut) */
+        if (fails >= COMFY_NO_ANSWER) {      /* one already running (not voxup's): it stopped answering */
+            snprintf(s->err, sizeof s->err, "ComfyUI stopped answering: is it still running?");
+            vlog(VLOG_ERR, "comfy", "ComfyUI stopped answering while drawing %s seed %u (%d asks in a row on port %d)", S.m[s->model].id, s->seed, fails, PORT);
+            InterlockedExchange(&COMFY_GONE, 1); s->st = ST_FAIL; free(res.p); return;
+        }
         Sleep(400);
     }
     if (strstr((char *)res.p, "\"status_str\": \"error\"") || strstr((char *)res.p, "\"status_str\":\"error\"")) {

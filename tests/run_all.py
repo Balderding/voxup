@@ -338,6 +338,59 @@ def t_pickini():
            "game pick.ini: %s, %s; inbox pick.ini %s" % ("tab=2" if "\ntab=2\r" in g else "tab not 2", g.split("\r")[0] or "missing", "there" if os.path.exists(ip) else "none"))
 
 
+FAKE_COMFY = r'''# a stand-in for ComfyUI (run_all.py t_comfy_dies): takes the job, then ends without an answer
+import http.server, json, os, sys
+port = int(sys.argv[sys.argv.index("--port") + 1]); polls = [0]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def answer(self, body):
+        b = json.dumps(body).encode(); self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if self.path.startswith("/history/"):
+            polls[0] += 1
+            if polls[0] > 3: os._exit(3)          # ComfyUI dies in the middle of the job
+        self.answer({})
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.answer({"name": "voxup_000.png"} if self.path == "/upload/image" else {"prompt_id": "fake1"} if self.path == "/prompt" else {})
+http.server.HTTPServer(("127.0.0.1", port), H).serve_forever()
+'''
+
+
+def t_comfy_dies():
+    """w1a item 4: ComfyUI ending in the middle of a job: the picture fails within seconds with a plain message (it
+    waited 20 minutes before), both for a ComfyUI voxup started (its process ended) and one already running (no answer)"""
+    import socket
+    def setup(name):
+        T = folder(name); c = os.path.join(T, "comfy"); m = os.path.join(T, "models"); f = os.path.join(T, "mf", "checkpoints")
+        for d in (c, m, f): os.makedirs(d, exist_ok=True)
+        open(os.path.join(c, "main.py"), "w").write(FAKE_COMFY)
+        open(os.path.join(f, "fake.bin"), "wb").write(b"fake")
+        open(os.path.join(m, "models.txt"), "w").write("model fakec\nname Fake ComfyUI\nprompt draw\nfile checkpoints fake.bin 4 http://127.0.0.1/none\n")
+        open(os.path.join(m, "fakec.json"), "w").write('{"1":{"class_type":"LoadImage","inputs":{"image":"@IMAGE@"}},"2":{"class_type":"Note","inputs":{"text":"@PROMPT@","seed":"@SEED@"}}}\n')
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+        open(os.path.join(T, "voxup.ini"), "a", encoding="utf-8").write("comfy = %s\nmodels = %s\nmodel_files = %s\nport = %d\n" % (c, m, os.path.join(T, "mf"), port))
+        return T, c, port
+    def draw(T):
+        t0 = time.time(); p = run(T, ["4", "--draw", "fakec", "1"], wait=False)
+        try: p.wait(timeout=150)
+        except subprocess.TimeoutExpired: p.kill(); p.wait(); return 999, ""
+        lp = os.path.join(T, "out", "voxup.log")
+        return time.time() - t0, open(lp, encoding="utf-8", errors="replace").read() if os.path.exists(lp) else ""
+    T, c, port = setup("comfy_ours")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", os.path.join(c, ".venv")], creationflags=HIDDEN, capture_output=True)
+    dt1, log1 = draw(T)
+    ok1 = dt1 < 60 and "ComfyUI stopped while drawing" in log1
+    T, c, port = setup("comfy_theirs")
+    srv = subprocess.Popen([sys.executable, "-I", os.path.join(c, "main.py"), "--port", str(port)], creationflags=HIDDEN)
+    time.sleep(1.5)
+    dt2, log2 = draw(T)
+    if srv.poll() is None: srv.kill()
+    ok2 = dt2 < 90 and "ComfyUI stopped answering" in log2 and "started ComfyUI hidden" not in log2
+    report("ComfyUI dying mid-job: the picture fails in seconds, not 20 minutes", ok1 and ok2, "voxup's own: %.0f s, one already running: %.0f s" % (dt1, dt2))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -682,7 +735,7 @@ def t_gyface():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay}
 
