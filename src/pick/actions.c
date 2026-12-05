@@ -260,16 +260,15 @@ static int k_colours(int vk) { S.opt.colours = vk == 'O' ? C_ORIGINAL : C_OWN; r
 static int k_credits(int vk) { (void)vk; write_credits(); return 1; }
 static void pictures_set(int on);     /* pick/inbox.c: the Pictures switch */
 static int k_set(int vk) { pictures_set(vk == 'I'); return 1; }
-/* review 16: the kept-set page (V; V again or Esc shuts it). The GUICy face does not draw it yet: there V says so */
+/* review 16: the kept-set page (V; V again or Esc shuts it), in both faces */
 static int k_kept(int vk) {
-    (void)vk;
+    (void)vk; GYF_WAKE = 1;
     if (ov_is_open()) { ov_close(); return 1; }
-    if (FACE) { status("The kept-set page (V) is not in the GUICy face yet: start voxup without --face guicy to see it."); return 1; }
     ov_open(); return 1;
 }
-/* review 15: B held swaps the chosen sprite and the original; the window procedure's WM_KEYUP (or a lost focus) ends
-   it. The GUICy face does not draw the swap: there B is not taken */
-static int k_blink(int vk) { (void)vk; if (FACE) return 0; S.blink = 1; return 1; }
+/* review 15: B held swaps the chosen sprite and the original (both faces); the window procedure's WM_KEYUP (or a lost
+   focus) ends it */
+static int k_blink(int vk) { (void)vk; S.blink = 1; GYF_WAKE = 1; return 1; }
 static int k_preset(int vk) {
     int p = vk - VK_F1;
     if (p < 0 || p >= S.np || S.phid[p]) return 0;   /* no such preset: the key is not taken */
