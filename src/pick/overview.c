@@ -4,8 +4,8 @@
    A kept sprite is the set's first kept folder's NNN.png (GAMEDIRS[0]), else its newest export\NNN_*.png (a keep bigger
    than the game takes). An item marked kept whose picture is gone is counted, not shown. */
 #define OV_KMAX 64                  /* a kept sprite is shown up to 64 x 64 (2x up to 128); a bigger one is left out */
-typedef struct { int item, kw, kh; HBITMAP o1, o2, k1, k2; int thick10, lone, off; unsigned bad; char why[300]; } OvCell;
-static struct { int open, n, gone, big, kmw, kmh, marked, lone_mid; OvCell c[512]; } OV;
+typedef struct { int item, kw, kh; HBITMAP o1, o2, k1, k2, gy; int thick10, lone, off; unsigned bad; char why[300]; } OvCell;
+static struct { int open, n, gone, big, kmw, kmh, marked, lone_mid; OvCell c[512]; } OV;     /* gy: the GUICy face's one picture per cell (gy_frame.c) */
 
 /* ---------------------------------------------------------------- the set check (review 17): a mark only, never a filter.
    A kept sprite is marked (a gold frame, the reason on hover) when it breaks one of the set's rules:
@@ -66,7 +66,7 @@ static void sc_judge(void) {                   /* after every cell is measured: 
 
 static void ov_free(void) {
     int i;
-    for (i = 0; i < OV.n; i++) { OvCell *c = &OV.c[i]; if (c->o1) DeleteObject(c->o1); if (c->o2) DeleteObject(c->o2); if (c->k1) DeleteObject(c->k1); if (c->k2) DeleteObject(c->k2); }
+    for (i = 0; i < OV.n; i++) { OvCell *c = &OV.c[i]; if (c->o1) DeleteObject(c->o1); if (c->o2) DeleteObject(c->o2); if (c->k1) DeleteObject(c->k1); if (c->k2) DeleteObject(c->k2); if (c->gy) DeleteObject(c->gy); }
     memset(&OV.c, 0, sizeof OV.c); OV.n = OV.gone = OV.big = 0;
 }
 /* the kept picture of item k: GAMEDIRS[0]\NNN.png, else the newest WORK\export\NNN_*.png */

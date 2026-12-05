@@ -298,7 +298,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (SDX_DRAWING && SDX) sd_cancel_generation(SDX, SD_CANCEL_ALL);     /* not a 10 s wait for the picture (review A16) */
 #endif
     }
-    if ((m == WM_KEYUP && wp == 'B') || m == WM_KILLFOCUS) S.blink = 0;      /* B let go (or the window left): back in place (both faces) */
+    if ((m == WM_KEYUP && wp == 'B') || m == WM_KILLFOCUS) { if (S.blink) GYF_WAKE = 1; S.blink = 0; }     /* B let go (or the window left): back in place (both faces) */
     if (m == WM_KEYDOWN && wp == VK_RETURN && GetKeyState(VK_CONTROL) < 0 && FACE) { if (!S.busy) start_round(); return 0; }   /* GUICy face: Ctrl+Enter draws, even while typing */
     if (FACE) return gy_event(w, m, (uintptr_t)wp, (intptr_t)lp) ? 0 : DefWindowProcW(w, m, wp, lp);   /* the GUICy face: its input and painting; the keys come back in gyf_keys */
     /* every key through the one key table (pick/actions.c): Ctrl+Enter and Esc also while typing; F10 comes as a system key */

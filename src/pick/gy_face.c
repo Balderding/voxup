@@ -158,12 +158,16 @@ static void gyf_open(int shot) {
 }
 static void gyf_main(void);       /* gy_frame.c */
 static void gyf_empty(void);
+static void gyf_overview(void);
 static void gyf_ui(void) {
     {   /* the pictures are made for the monitor's scale: another monitor, every picture made again (as WM_DPICHANGED does for Nuklear) */
         float ui = gy_scale() / (gy_zoom() > 0 ? gy_zoom() : 1.0f);
         if (ui > S.ui + 0.01f || ui < S.ui - 0.01f) { S.ui = ui; DPI_REDO = 1; vlog(VLOG_INFO, "dpi", "the window's scale: %.2f", S.ui); }
     }
-    if (S.empty) gyf_empty(); else { gyf_main(); gyf_keys(); }
+    if (S.empty) gyf_empty();               /* the keys go through hotkey() here too, as in the Nuklear face */
+    else if (ov_is_open()) gyf_overview();  /* the kept-set page (V): over the whole window */
+    else gyf_main();
+    gyf_keys();
 }
 /* Ctrl+F or /: the Find box takes the keys. GUICy gives the keys to a box on a click, so one is made on it (the real
    mouse does not move, and GUICy hears where it really is right after) */

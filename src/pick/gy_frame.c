@@ -44,14 +44,11 @@ static void gyf_left(void) {
         static DWORD last; static int waiting;
         if (GetTickCount() - last > 2000) { last = GetTickCount(); waiting = inbox_waiting(); }
         gy_row(3, (float[]){ 62, 0, 0 }); gyf_label(DIM, "Pictures");
-        if (gyf_chip("The game's##set", !INBOX_ON, !busy)) inbox_show(0);
+        if (gyf_chip("The game's##set", !INBOX_ON, !busy)) pictures_set(0);      /* one click or one key each (G, I): pictures_set */
+        gy_tip("The game's own pictures (G)");
         snprintf(lab, sizeof lab, waiting ? "Inbox (%d new)##set" : "Inbox##set", waiting);
-        if (gyf_chip(lab, INBOX_ON, !busy)) {
-            int got = inbox_take(); char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\000.png", INBOX_SPR);
-            waiting = inbox_waiting();
-            if (!exists(p)) status("The inbox is empty: pixelhunter's \"Send to voxup\" sends to %s", INBOX_IN);
-            else { inbox_show(1); if (got) status("Took %d new picture%s from the inbox.", got, got > 1 ? "s" : ""); }
-        }
+        if (gyf_chip(lab, INBOX_ON, !busy)) { pictures_set(1); waiting = inbox_waiting(); }
+        gy_tip("The pictures sent from pixelhunter; new ones are taken in first (I)");
         if (INBOX_ON) {      /* the kept inbox pictures' credits, one click (C); only here: the game's folders never get it */
             gy_row(2, (float[]){ 62, 0 }); gy_spacer();
             if (gyf_btn("Write credits (C)", 0, 1)) write_credits();
@@ -133,7 +130,11 @@ static void gyf_left(void) {
         if (busy) gy_disable_end();
         if (!busy && (m != S.up_mode || st != S.up_style || sl != S.up_slim || remake)) { gyf_upright_changed(m, st, sl); gy_again(); }
     }
+    gy_row(2, (float[]){ 0, 104 });
     if (S.keptinfo[0]) gyf_label(BLUET, S.keptinfo); else gyf_label(DIM, "Not kept yet");
+    if (gyf_btn("Kept set (V)", 0, 1)) ov_open();
+    gy_tip("Every kept sprite of this set beside its original, at 1x and 2x (V; Esc closes).");
+    gy_row(0, NULL);
     if (S.desc_made) S.desc_word = tilt_word(S.descbuf);      /* as the words are now */
     if (S.desc_made) gyf_wrap(GOLD, S.desc_word ? "What it is: made from the other, still says it lies tilted" : "What it is: made from the other, check it");
     else gyf_label(GOLD, "What it is (goes into the prompt)");
@@ -318,10 +319,15 @@ static void gyf_grid(void) {
             char pl[460];
             snprintf(pl, sizeof pl, "Problem: %.400s  (click to clear; all in voxup.log)", S.problem);
             if (gyf_wrap(GOLD, pl)) {
+                gy_rect pb = gy_last_rect();
                 if (S.nprob_gone == 32) { memmove(S.prob_gone, S.prob_gone + 1, sizeof S.prob_gone[0] * 31); S.nprob_gone--; }   /* the oldest goes */
                 S.prob_gone[S.nprob_gone++] = prob_h;
-                S.problem[0] = 0; gy_again();
+                S.problem[0] = 0; S.prob_gap = pb.h; gy_again();      /* its room stays while the mouse is on it */
             }
+            else gy_tip(S.problem);
+        } else if (S.prob_gap > 0) {    /* cleared: nothing moves up under the mouse until it leaves that place */
+            gy_row_h((int)(S.prob_gap + 0.5f)); gy_spacer(); gy_row_h(0);
+            if (!gy_hovered()) { S.prob_gap = 0; gy_again(); }
         }
     }
     {   /* Back, Next, the round; the colours beside them when the grid is wide, else under them */
@@ -329,12 +335,14 @@ static void gyf_grid(void) {
         if (S.ing >= 360) gy_row(wide ? 5 : 3, (float[]){ 80, 80, 0, 170, 170 }); else gy_row(2, (float[]){ 0, 0 });
         if (gyf_btn("< Back", 0, S.cur > 0)) { S.cur--; S.sel = -1; kick_reshape(); }
         if (gyf_btn("Next >", 0, S.cur < S.nr - 1)) { S.cur++; S.sel = -1; kick_reshape(); }
-        if (R) { int stale = 0; for (i = 0; i < R->n; i++) { kdone += R->s[i].st == ST_DONE; stale += R->s[i].st == ST_DONE && R->s[i].gen != S.optgen; }
-                 if (stale) snprintf(lab, sizeof lab, "Round %d of %d: remaking %d...", S.cur + 1, S.nr, stale);
-                 else snprintf(lab, sizeof lab, "Round %d of %d: %d drawn", S.cur + 1, S.nr, kdone); }
+        if (R) { int stale = 0, left = 0;     /* left: drawn, neither thrown out (N) nor kept: what a fast cull still has to look at */
+                 for (i = 0; i < R->n; i++) { kdone += R->s[i].st == ST_DONE; stale += R->s[i].st == ST_DONE && R->s[i].gen != S.optgen; left += R->s[i].st == ST_DONE && !R->s[i].hid && !shot_kept(S.cur, &R->s[i]); }
+                 if (stale) snprintf(lab, sizeof lab, "Round %d of %d: %d left, remaking %d...", S.cur + 1, S.nr, left, stale);
+                 else snprintf(lab, sizeof lab, "Round %d of %d: %d drawn, %d left", S.cur + 1, S.nr, kdone, left); }
         else { int rd = 0; for (i = 0; i < S.nm; i++) rd += S.m[i].ready; snprintf(lab, sizeof lab, rd ? "No pictures yet: press Draw" : "No model yet: Get one above"); }
         if (S.ing < 360) gy_row(0, NULL);
-        gyf_label(GOLD, lab); gy_tip(lab);
+        gyf_label(GOLD, lab); snprintf(ROUND_HEAD, sizeof ROUND_HEAD, "%s", lab);
+        {   char tt[760]; snprintf(tt, sizeof tt, R ? "%s (left: not thrown out, not kept)" : "%s", lab); gy_tip(tt); }
         /* the sprites in the original's colours (clamped) or the model's own; Keep takes the one shown */
         if (!wide) { if (S.ing >= 300) gy_row(2, (float[]){ 0, 0 }); else gy_row(0, NULL); }
         if (gyf_chip("Original's colours", S.opt.colours == C_ORIGINAL, 1)) S.opt.colours = C_ORIGINAL;
@@ -374,8 +382,13 @@ static void gyf_grid(void) {
     gyf_label(DIM, S.keys_open ? "- Keys (click to fold)" : S.ing >= 420 ? "+ Keys: Space draws, Enter keeps, Esc stops (click for all)" : "+ Keys (click)");
     if (gy_clicked(0)) { S.keys_open = !S.keys_open; gy_again(); }
     if (S.keys_open) {
-        gyf_wrap(DIM, "Click: look at it   Double-click / Enter: keep   Right-click / Del: draw that one again   N: throw out, no new one (next)   Space / Ctrl+Enter: draw   Esc: stop");
-        gyf_wrap(DIM, "Arrows: choose   PgUp/PgDn: item   Home/End: round   Ctrl+Z: undo   Ctrl+F: find   Q / R: queue / run it   1 2 3: panels   Ctrl+Left / Ctrl+Right (or Ctrl+[ ]): fold a side   F1..: presets   C: write the inbox set's CREDITS.txt   Ctrl + / Ctrl - / Ctrl 0: bigger, smaller, standard size");
+        static unsigned said; unsigned hsh = 5381; const char *ch;
+        char kl[1200]; key_list(kl, sizeof kl);     /* made from the key table hotkey() uses (pick/actions.c) */
+        for (ch = kl; *ch; ch++) hsh = hsh * 33 + (unsigned char)*ch;
+        if (hsh != said) { said = hsh; vlog(VLOG_INFO, "keys", "GUICy face: key list shown: %s", kl); }
+        gyf_wrap(DIM, "Mouse: click looks at a picture   double-click keeps it   right-click draws that one again");
+        gyf_wrap(DIM, kl);
+        gyf_wrap(DIM, "Ctrl + / Ctrl - / Ctrl 0: bigger, smaller, standard size");
     }
     gy_scroll_begin("shots", 0);
     {   /* the grid's columns: as many 128-pixel pictures as fit beside each other */
@@ -415,16 +428,24 @@ static void gyf_right(void) {
         if (s && s->st == ST_DONE) {
             preview(S.cur, S.sel);
             snprintf(lab, sizeof lab, "%s seed %u", S.m[s->model].name, s->seed); gyf_label(GOLD, lab);
-            snprintf(lab, sizeof lab, "As it will be in the game (%d x %d)", s->rw, s->rh); gyf_label(DIM, lab);
-            gyf_img_row(S.pv_small, S.pv_w ? S.pv_w : 192, S.pv_h ? S.pv_h : 192);
+            {   /* while B is held the original takes the sprite's place at the same size, and the sprite the original's
+                   (a blink: the fastest check of pose and colour) */
+                int bl = S.blink && S.pv_orig && S.pv_small; static int was_bl;
+                if (bl != was_bl) { vlog(VLOG_INFO, "blink", bl ? "B held: the original in the chosen sprite's place, the sprite in the original's" : "B let go: back in place"); was_bl = bl; }
+                if (bl) gyf_label(GOLD, "B held: the original, at the same size");
+                else { snprintf(lab, sizeof lab, "As it will be in the game (%d x %d)", s->rw, s->rh); gyf_label(DIM, lab); }
+                gyf_img_row(bl ? S.pv_orig : S.pv_small, S.pv_w ? S.pv_w : 192, S.pv_h ? S.pv_h : 192);
+                gy_tip("Hold B: the original takes this place at the same size (to check pose and colours).");
+            }
             {   int was = S.show_flags;      /* its own row, off by default; a look only, the sprite is not changed */
                 gyf_scheck("Mark lone pixels and uneven steps", &S.show_flags);
                 if (was != S.show_flags) { S.pv_for = -1; settings(1); }
                 if (S.show_flags) { snprintf(lab, sizeof lab, S.pv_nflags ? "%d marked in gold (to look at; nothing is changed)" : "nothing to mark", S.pv_nflags); gyf_label(DIM, lab); } }
             {   /* what the model was given: the original, or the upright picture */
-                int up = s->src == FROM_UP && S.pv_up;
-                gyf_label(DIM, up ? "The upright picture it was given" : "The original");
-                gyf_img_row(up ? S.pv_up : S.pv_orig, 192, 192);
+                int up = s->src == FROM_UP && S.pv_up, bl = S.blink && S.pv_orig && S.pv_small;
+                gyf_label(bl ? GOLD : DIM, bl ? "B held: the chosen sprite" : up ? "The upright picture it was given" : "The original");
+                if (bl) { gy_rect r = gyf_img_row(NULL, 192, 192); gyf_img(S.pv_small, r.x, r.y, (float)(S.pv_w ? S.pv_w : 192), (float)(S.pv_h ? S.pv_h : 192)); }
+                else gyf_img_row(up ? S.pv_up : S.pv_orig, 192, 192);
             }
             gyf_label(DIM, "The model's drawing");
             gyf_img_row(S.pv_draw, 192, 192);
@@ -448,23 +469,46 @@ static void gyf_right(void) {
 /* ---------------------------------------------------------------- the three panels and the lines between them: drag
    one to make the panels beside it wider or narrower, double-click it for the standard widths; the widths are the
    same pick.ini split= the Nuklear face keeps, and a folded side is a narrow strip that cannot be dragged */
+/* a divider's tooltip: GUICy gives a tip only to a widget, so the place between two panes is checked against the
+   mouse here and the tip drawn the way GUICy draws its own (after half a second, beside the mouse) */
+static void gyf_divider_tip(const gy_rect *pane) {
+    static DWORD since; static int was = -1; POINT p; float sc = gy_scale(), mx, my; int k, on = -1;
+    if (GetCursorPos(&p) && ScreenToClient(S.wnd, &p) && sc > 0) {
+        mx = p.x / sc; my = p.y / sc;
+        for (k = 0; k < 2; k++) {
+            float x0 = pane[k].x + pane[k].w, x1 = pane[k + 1].x;
+            if (mx >= x0 - 1 && mx <= x1 + 1 && my >= pane[k + 1].y && my < pane[k + 1].y + pane[k + 1].h) on = k;
+        }
+    }
+    if (on != was) { was = on; since = GetTickCount(); }
+    if (on < 0 || GetKeyState(VK_LBUTTON) < 0) return;      /* not while a divider is dragged */
+    if (GetTickCount() - since < 500) { gy_animate((int)(500 - (GetTickCount() - since))); return; }
+    {   const char *t = S.fold[on] ? "Click its strip: open the folded panel" : "Drag: wider or narrower. Double-click: the standard width. Ctrl+[ / Ctrl+]: fold the left / right panel.";
+        const gy_theme *T = gy_theme_get(); float w = gy_text_width(t) + 12, h = gy_line_height() + 8, x = mx + 14, y = my + 18, W = gy_width() / sc;
+        if (x + w > W - 4) x = W - 4 - w; if (x < 2) x = 2;
+        gy_canvas_box((gy_rect){ x, y, w, h }, T->tip, T->border, 3, 1);
+        gy_canvas_text((int)x + 6, (int)y + 4, t, T->text);
+    }
+}
 static void gyf_main(void) {
-    static int pend; float sz[3]; gy_item pn[3]; char id[16]; gy_rect a; int w0, w1;
+    static int pend; float sz[3]; gy_item pn[3]; char id[16]; gy_rect a, pane[3]; int w0, w1;
     sz[0] = S.fold[0] ? STRIP_W : (float)S.want[0]; sz[1] = 0; sz[2] = S.fold[1] ? STRIP_W : (float)S.want[1];
     pn[0] = S.fold[0] ? GY_ITEM_ALL(GY_PX, STRIP_W, STRIP_W, STRIP_W, 0, GY_ITEM_LOCK, 0) : GY_ITEM_MM(GY_PX, LEFT_DEF, LEFT_MIN, 0);
     pn[1] = GY_ITEM_MM(GY_STRETCH, 1, GRID_MIN, 0);
     pn[2] = S.fold[1] ? GY_ITEM_ALL(GY_PX, STRIP_W, STRIP_W, STRIP_W, 0, GY_ITEM_LOCK, 0) : GY_ITEM_MM(GY_PX, RIGHT_DEF, RIGHT_MIN, 0);
     snprintf(id, sizeof id, "panels%d%d", S.fold[0], S.fold[1]);
     gy_splitn(id, GY_H, 3, sz, pn);
-    a = gy_avail(); S.split[0] = (int)(a.w + 0.5f); S.inl = (int)a.w - 14;
+    if ((!S.fold[0] && sz[0] == 0) || (!S.fold[1] && sz[2] == 0)) status("Panel put back to its standard width.");   /* a double-click on a divider */
+    a = pane[0] = gy_avail(); S.split[0] = (int)(a.w + 0.5f); S.inl = (int)a.w - 14;
     if (S.fold[0]) gyf_strip(0); else { gy_scroll_begin("item", 0); gyf_left(); gy_scroll_end(); }
     gy_pane_next();
-    a = gy_avail(); S.ing = (int)a.w - 14;
+    a = pane[1] = gy_avail(); S.ing = (int)a.w - 14;
     gyf_grid();
     gy_pane_next();
-    a = gy_avail(); S.split[1] = (int)(a.w + 0.5f); S.inr = (int)a.w - 14;
+    a = pane[2] = gy_avail(); S.split[1] = (int)(a.w + 0.5f); S.inr = (int)a.w - 14;
     if (S.fold[1]) gyf_strip(1); else gyf_right();
     gy_split_end();
+    gyf_divider_tip(pane);
     w0 = S.fold[0] ? S.want[0] : sz[0] <= 0 ? LEFT_DEF : (int)(sz[0] + 0.5f); w1 = S.fold[1] ? S.want[1] : sz[2] <= 0 ? RIGHT_DEF : (int)(sz[2] + 0.5f);
     if (w0 != S.want[0] || w1 != S.want[1]) { S.want[0] = w0; S.want[1] = w1; pend = 1; }      /* a divider moved */
     else if (pend) { pend = 0; settings(1); }                                                  /* and came to rest: kept in pick.ini */
@@ -482,4 +526,85 @@ static void gyf_empty(void) {   /* no sprites yet: one thing to do, said plainly
     snprintf(lab, sizeof lab, "%d models known, %d ready to draw%s", S.nm, ready, ready ? "" : " (Get one in the window once the sprites are in)");
     gy_spacer(); gyf_wrap(DIM, lab); gy_spacer();
     gy_row(0, NULL);
+}
+
+/* ---------------------------------------------------------------- the kept-set page (V), as pick/overview.c draws it
+   for the Nuklear face. GUICy holds 255 pictures at most (gyf_pic keeps 220), so each cell's four pictures (the
+   original and the kept one, at 1x and 2x) are put together into ONE bitmap the first time the cell is in sight, and
+   only the cells in sight are drawn: a set of hundreds never pushes the pictures out of GUICy's store every frame. */
+static void gyf_ov_put(HDC dd, HDC sd, HBITMAP b, float x, float y, float w, float h, float u) {   /* b at x, y (DIPs) w x h */
+    BITMAP bm; HGDIOBJ o;
+    if (!b || !GetObjectA(b, sizeof bm, &bm)) return;
+    o = SelectObject(sd, b);
+    StretchBlt(dd, (int)(x * u + 0.5f), (int)(y * u + 0.5f), (int)(w * u + 0.5f), (int)(h * u + 0.5f), sd, 0, 0, bm.bmWidth, bm.bmHeight, SRCCOPY);
+    SelectObject(sd, o);
+}
+/* the strip of a cell's pictures, w x h DIPs, standing on its bottom line: [original 1x][kept 1x]  [original 2x][kept 2x] */
+static HBITMAP gyf_ov_strip(const OvCell *c, int gap, float w, float h) {
+    float u = S.ui > 0 ? S.ui : 1.0f, x; BITMAPINFO bi; void *bits; HBITMAP b; HDC dd, sd; HGDIOBJ od; HBRUSH br; RECT r;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = (LONG)(w * u + 0.5f); bi.bmiHeader.biHeight = -(LONG)(h * u + 0.5f);
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24; bi.bmiHeader.biCompression = BI_RGB;
+    if (!(b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0))) return NULL;
+    gyf_forget(b);
+    dd = CreateCompatibleDC(NULL); sd = CreateCompatibleDC(NULL); od = SelectObject(dd, b);
+    SetStretchBltMode(dd, COLORONCOLOR);
+    r.left = r.top = 0; r.right = bi.bmiHeader.biWidth; r.bottom = -bi.bmiHeader.biHeight;
+    br = CreateSolidBrush(RGB(40, 42, 50)); FillRect(dd, &r, br); DeleteObject(br);     /* the cell's ground */
+    x = 0;
+    gyf_ov_put(dd, sd, c->o1, x, h - 16, 16, 16, u); x += 16 + gap;
+    gyf_ov_put(dd, sd, c->k1, x, h - c->kh, (float)c->kw, (float)c->kh, u); x += OV.kmw + 16;
+    gyf_ov_put(dd, sd, c->o2, x, h - 32, 32, 32, u); x += 32 + gap;
+    gyf_ov_put(dd, sd, c->k2, x, h - 2 * c->kh, (float)(2 * c->kw), (float)(2 * c->kh), u);
+    GdiFlush();
+    SelectObject(dd, od); DeleteDC(dd); DeleteDC(sd);
+    return b;
+}
+static void gyf_overview(void) {
+    char lab[300]; int i, gap = 6, per, cw, chh; float sw, sh; gy_rect view, b;
+    gy_row_h(30); gy_row(2, (float[]){ 0, 130 });
+    snprintf(lab, sizeof lab, "Kept set (%s): %d kept", INBOX_ON ? "the inbox" : "the game's", OV.n);
+    gyf_label(GOLD, lab);
+    if (gyf_btn("Close (Esc)", 1, 1)) { ov_close(); gy_row_h(0); gy_row(0, NULL); return; }
+    gy_row_h(0); gy_row(0, NULL);
+    gyf_wrap(DIM, "Each: the original, then the kept one, at 1x and at 2x. Only to look at: nothing here changes a file.");
+    if (OV.gone || OV.big) {
+        snprintf(lab, sizeof lab, "%d marked kept but without a picture; %d bigger than %d x %d left out.", OV.gone, OV.big, OV_KMAX, OV_KMAX);
+        gyf_wrap(DIM, lab); }
+    if (OV.marked) {
+        snprintf(lab, sizeof lab, "%d framed in gold by the set check: hover one for why. A mark only: nothing is hidden or changed.", OV.marked);
+        gyf_wrap(GOLD, lab); }
+    else if (OV.n) gyf_wrap(DIM, "The set check marks nothing: every kept sprite keeps the set's rules.");
+    /* a cell: the name, then [original 1x][kept 1x] | [original 2x][kept 2x], the pictures on one base line */
+    cw = 8 + 16 + gap + OV.kmw + 16 + 32 + gap + 2 * OV.kmw + 8; if (cw < 150) cw = 150;
+    sh = (float)(2 * OV.kmh > 32 ? 2 * OV.kmh : 32); sw = (float)(16 + gap + OV.kmw + 16 + 32 + gap + 2 * OV.kmw);
+    chh = 22 + (int)sh + 22;
+    view = gy_avail();          /* the scroll region takes the rest: a cell outside it is not drawn */
+    gy_scroll_begin("ovgrid", 0);
+    {   float w[64]; gy_rect a = gy_avail();
+        per = ((int)a.w - 14 + 4) / (cw + 4); if (per < 1) per = 1; if (per > 64) per = 64;
+        for (i = 0; i < per; i++) w[i] = (float)cw;
+        if (!OV.n) gyf_label(DIM, "Nothing kept in this set yet.");
+        for (i = 0; i < OV.n; i++) {
+            OvCell *c = &OV.c[i]; float base;
+            if (i % per == 0) { gy_row_h(chh); gy_row(per, w); }
+            gy_id_push(i); gy_spacer(); b = gy_last_rect();
+            if (b.y + b.h >= view.y && b.y <= view.y + view.h) {      /* in sight */
+                gy_canvas_rect(b, GY_RGB(40, 42, 50), 0);
+                snprintf(lab, sizeof lab, "%03d %s", c->item, S.name[c->item]); gyf_text_cut(b.x + 5, b.y + 3, (float)(cw - 10), lab, GYC(DIM));
+                if (!c->gy) c->gy = gyf_ov_strip(c, gap, sw, sh);
+                base = b.y + 22 + sh;       /* the pictures stand on this line */
+                if (c->gy) gyf_img(c->gy, b.x + 8, base - sh, sw, sh);
+                gy_canvas_text((int)b.x + 8, (int)(base + 3), "1x", GYC(DIM));
+                gy_canvas_text((int)(b.x + 8 + 16 + gap + OV.kmw + 16), (int)(base + 3), "2x", GYC(DIM));
+                if (c->bad) gy_canvas_box((gy_rect){ b.x + 1, b.y + 1, b.w - 2, b.h - 2 }, 0, GYC(GOLD), 0, 2);     /* the set check's mark */
+                if (c->bad) snprintf(lab, sizeof lab, "%03d: %s", c->item, c->why);
+                else snprintf(lab, sizeof lab, "%03d %s: the original, then the kept one (%d x %d); 1x, then 2x", c->item, S.name[c->item], c->kw, c->kh);
+                gy_tip(lab);
+            }
+            gy_id_pop();
+        }
+        gy_row_h(0); gy_row(0, NULL);
+    }
+    gy_scroll_end();
 }
