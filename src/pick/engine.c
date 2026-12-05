@@ -71,11 +71,14 @@ static int sd_load(int model) {
 static void draw_one_sd(int item, int round, Shot *s, const char *desc, const char *tmpl, const unsigned char *pic) {
     Model *M = &S.m[s->model]; char prompt[12000], v[MAX_PATH + 600]; sd_img_gen_opt_t *o = NULL; sd_result_t *r = NULL;
     sd_tensor_t *in = NULL; const sd_tensor_t *im; int64_t shape[3] = { 3, 1024, 1024 }; sd_status_t st; int i, ok = 0;
-    if (TEST_FAKEDRAW) {
-        Buf png = { 0 }; Sleep((DWORD)TEST_FAKEDRAW);
+    if (TEST_FAKEDRAW) {     /* the PNG made once per input picture (a round's pictures share it), the same bytes as before */
+        static Buf png; static unsigned char *was; Sleep((DWORD)TEST_FAKEDRAW);
         if (S.stop) { s->st = ST_STOP; return; }
-        stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
-        finish_shot(item, round, s, png.p, png.n); free(png.p); (void)desc; (void)tmpl; return;
+        if (!was || memcmp(was, pic, 1024 * 1024 * 3)) {      /* one worker at a time: no lock needed */
+            free(png.p); memset(&png, 0, sizeof png); stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
+            if (!was) was = xmalloc(1024 * 1024 * 3);
+            memcpy(was, pic, 1024 * 1024 * 3); }
+        finish_shot(item, round, s, png.p, png.n); (void)desc; (void)tmpl; return;
     }
     if (!sd_load(s->model)) { snprintf(s->err, sizeof s->err, "the built-in engine could not load %s", M->name); s->st = ST_FAIL; return; }
     make_prompt(tmpl, desc, prompt, sizeof prompt);

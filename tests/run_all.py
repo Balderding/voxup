@@ -4,7 +4,7 @@
 #
 #   python -I tests\run_all.py --exe TEST.exe --work SCRATCH --sprites ORIGINALS --models MODELS --model-files FILES
 #                              --model ID [--base-exe BASE.exe] [--pick PICKDIR] [--pngcheck PNGCHECK.exe]
-#                              [--golden MANIFEST] [--llvm-env ENV.cmd] [--only NAME,...]
+#                              [--golden MANIFEST] [--llvm-env ENV.cmd] [--only NAME,...] [--no-skip]
 #
 #   --exe          the voxup.exe to test (build one with OUTEXE=..., never over an open voxup.exe)
 #   --work         a scratch folder for the test folders (made; its test folders are replaced on each run)
@@ -16,6 +16,8 @@
 #   --golden       a --goldencheck manifest (DRAWING|ORIGINAL|SETTINGS|SHA256) with its frozen corpus beside it;
 #                  --shrinkrace runs its lines on 3 threads at once against one after another
 #   --llvm-env     a .cmd that puts clang on the PATH (build.cmd's LLVM_ENV): build.cmd without sd is compiled too
+#                  (not again when src, models, build.cmd and this file are the same as at the last passing build in --work)
+#   --no-skip      that build made every time
 #   --pngcheck     tests\pngcheck.c built against uwr's png.c: the indexed keep decoded by the game's own reader
 # Exit code 0 when every check passed; each check prints PASS / FAIL / SKIP lines.
 import argparse, hashlib, os, shutil, struct, subprocess, sys, time, zlib
@@ -71,10 +73,21 @@ def aged(d, secs=120):
     for f in os.listdir(d): os.utime(os.path.join(d, f), (t, t))
 
 
+SEEDED = {}
+
+
 def seeded(name, exe=None):
-    """a test folder whose item 004 has a round of 4 stored (fake) drawings"""
-    T = folder(name, exe)
-    run(T, ["4", "--fake-draw", "100", "--draw", A.model, "4"])
+    """a test folder whose item 004 has a round of 4 stored (fake) drawings. The round is drawn once per exe and run
+    (in "seed_master"); each caller gets a fresh folder with a copy of its pick-selftest (and its log)"""
+    key = exe or A.exe
+    if key not in SEEDED:
+        M = folder("seed_master%d" % len(SEEDED), exe)
+        run(M, ["4", "--fake-draw", "100", "--draw", A.model, "4"])
+        SEEDED[key] = M
+    M = SEEDED[key]; T = folder(name, exe)
+    shutil.copytree(os.path.join(M, "pick-selftest"), os.path.join(T, "pick-selftest"), dirs_exist_ok=True)
+    if os.path.exists(os.path.join(M, "out")): shutil.copytree(os.path.join(M, "out"), os.path.join(T, "out"), dirs_exist_ok=True)
+    if os.path.exists(os.path.join(M, "shot.bmp")): shutil.copy2(os.path.join(M, "shot.bmp"), os.path.join(T, "shot.bmp"))
     return T
 
 
@@ -372,20 +385,23 @@ def t_comfy_dies():
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         open(os.path.join(T, "voxup.ini"), "a", encoding="utf-8").write("comfy = %s\nmodels = %s\nmodel_files = %s\nport = %d\n" % (c, m, os.path.join(T, "mf"), port))
         return T, c, port
-    def draw(T):
-        t0 = time.time(); p = run(T, ["4", "--draw", "fakec", "1"], wait=False)
-        try: p.wait(timeout=150)
+    def start(T): return time.time(), run(T, ["4", "--draw", "fakec", "1"], wait=False)
+    def wait(T, t0, p):
+        try: p.wait(timeout=max(1, 150 - (time.time() - t0)))
         except subprocess.TimeoutExpired: p.kill(); p.wait(); return 999, ""
         lp = os.path.join(T, "out", "voxup.log")
         return time.time() - t0, open(lp, encoding="utf-8", errors="replace").read() if os.path.exists(lp) else ""
-    T, c, port = setup("comfy_ours")
-    subprocess.run([sys.executable, "-m", "venv", "--without-pip", os.path.join(c, ".venv")], creationflags=HIDDEN, capture_output=True)
-    dt1, log1 = draw(T)
-    ok1 = dt1 < 60 and "ComfyUI stopped while drawing" in log1
-    T, c, port = setup("comfy_theirs")
-    srv = subprocess.Popen([sys.executable, "-I", os.path.join(c, "main.py"), "--port", str(port)], creationflags=HIDDEN)
+    # the two cases run at the same time (own folders, own ports): the second one's wait (about 25 s of refused
+    # connections) no longer comes after the first one's
+    T1, c1, port1 = setup("comfy_ours")
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", os.path.join(c1, ".venv")], creationflags=HIDDEN, capture_output=True)
+    T2, c2, port2 = setup("comfy_theirs")
+    srv = subprocess.Popen([sys.executable, "-I", os.path.join(c2, "main.py"), "--port", str(port2)], creationflags=HIDDEN)
     time.sleep(1.5)
-    dt2, log2 = draw(T)
+    r1, r2 = start(T1), start(T2)
+    dt1, log1 = wait(T1, *r1)
+    ok1 = dt1 < 60 and "ComfyUI stopped while drawing" in log1
+    dt2, log2 = wait(T2, *r2)
     if srv.poll() is None: srv.kill()
     ok2 = dt2 < 90 and "ComfyUI stopped answering" in log2 and "started ComfyUI hidden" not in log2
     report("ComfyUI dying mid-job: the picture fails in seconds, not 20 minutes", ok1 and ok2, "voxup's own: %.0f s, one already running: %.0f s" % (dt1, dt2))
@@ -454,7 +470,7 @@ def t_half_copied():
     first = "half pic.png" not in t1 and "half lic.png" not in t1 and "old bad.png\trefused" in t1
     open(os.path.join(inbox, "half pic.png"), "wb").write(full)                       # the copies finish
     open(os.path.join(inbox, "half lic.LICENSE.txt"), "w").write("Title       : x\nLicense     : CC0\n")
-    time.sleep(6)                                                                       # older than the 5 s settling time
+    aged(inbox, 10)          # older than the 5 s settling time, younger than the 60 s give-up (it slept 6 s before)
     run(T, args)
     t2 = open(imp, encoding="utf-8").read()
     report("inbox: half-copied files wait, then are taken; old broken ones refused",
@@ -504,6 +520,13 @@ def t_plain_build():
     """build.cmd without sd (voxup drawing with ComfyUI only) must still compile, with no warning (review 12-02)"""
     if not A.llvm_env: return report("build.cmd without sd compiles", None, "no --llvm-env")
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    h = hashlib.sha256()          # the build's inputs: every file under src and models (embed.c), build.cmd and the --llvm-env file
+    for p in sorted([os.path.join(r, f) for d in ("src", "models") for r, _, fs in os.walk(os.path.join(root, d)) for f in fs] + [os.path.join(root, "build.cmd"), A.llvm_env]):
+        h.update(os.path.relpath(p, root).lower().encode() + b"\0" + open(p, "rb").read() + b"\0")
+    stamp = os.path.join(A.work, "plain", "passed.sha256")
+    if not A.no_skip and os.path.exists(stamp) and open(stamp).read().strip() == h.hexdigest():
+        return report("build.cmd without sd compiles, no warning", True, "same sources as the last passing build (%s...): not built again; --no-skip builds" % h.hexdigest()[:12])
+    if os.path.exists(stamp): os.remove(stamp)
     env = dict(os.environ, LLVM_ENV=A.llvm_env, OUTEXE=os.path.join(A.work, "plain", "voxup-plain.exe"), OBJDIR=os.path.join(A.work, "plain", "obj"))
     os.makedirs(os.path.join(A.work, "plain"), exist_ok=True)
     exe = env["OUTEXE"]
@@ -512,7 +535,9 @@ def t_plain_build():
     out = r.stdout + r.stderr
     probs = [l for l in out.splitlines() if " error" in l or "warning:" in l]
     for l in probs[:5]: print("      ", l[:160])
-    report("build.cmd without sd compiles, no warning", r.returncode == 0 and os.path.exists(exe) and not probs, "%d problem lines" % len(probs))
+    ok = r.returncode == 0 and os.path.exists(exe) and not probs
+    if ok: open(stamp, "w").write(h.hexdigest() + "\n")
+    report("build.cmd without sd compiles, no warning", ok, "%d problem lines" % len(probs))
 
 
 def t_keep_not_pushed_off():
@@ -945,15 +970,20 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("exe", "work", "sprites", "models", "model-files", "model"): ap.add_argument("--" + k, required=True)
     for k in ("base-exe", "pick", "pngcheck", "golden", "llvm-env", "only"): ap.add_argument("--" + k)
+    ap.add_argument("--no-skip", action="store_true", help="build.cmd without sd is built even when its sources match the last passing build")
     A = ap.parse_args()
     for k in ("exe", "work", "sprites", "models", "model_files", "base_exe", "pick", "pngcheck", "golden", "llvm_env"):
         if getattr(A, k): setattr(A, k, os.path.abspath(getattr(A, k)))
     os.makedirs(A.work, exist_ok=True)
-    t0 = time.time()
+    t0 = time.time(); took = []
     for name, fn in CHECKS.items():
         if A.only and name not in A.only.split(","): continue
+        t1 = time.time()
         try: fn()
         except Exception as e: report(name, False, "the check itself failed: %r" % e)
+        took.append((time.time() - t1, name)); print("      (%s: %.1f s)" % (name, took[-1][0]), flush=True)
+    print("slowest checks:")
+    for s, name in sorted(took, reverse=True)[:10]: print("  %7.1f s  %s" % (s, name))
     fails = [n for n, ok in RESULTS if ok is False]
     print("%d passed, %d failed, %d skipped (%.0f s)" % (sum(1 for _, ok in RESULTS if ok is True), len(fails), sum(1 for _, ok in RESULTS if ok is None), time.time() - t0))
     sys.exit(1 if fails else 0)
