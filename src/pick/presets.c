@@ -102,6 +102,7 @@ static void choose(int pos) {
     stop_reshape();       /* before S.item changes: the reshaper may still be working on this item's rounds */
     item_opt_leave();
     S.pos = pos; item = S.item = S.list[pos];
+    S.upitem = -1;        /* ComfyUI's picture is another item's: sent again (also checked by its hash, upload_input) */
     item_opt_arrive(item);
     S.cmp_for = -1;
     free_rounds();

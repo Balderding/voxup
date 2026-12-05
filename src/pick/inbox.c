@@ -6,7 +6,7 @@
    Problem line once (path and reason). The set has its own work folder and its own kept folder (kept\NNN.png with its
    licence beside it): the game's folders are never touched while it is shown. */
 static char INBOX_IN[MAX_PATH];
-static struct { char spr[MAX_PATH], names[MAX_PATH], work[MAX_PATH], desc[4][MAX_PATH], gtag[4][16]; const char *gd[4]; int ndesc, ngame; } GAME_PATHS;
+static struct { char spr[MAX_PATH], names[MAX_PATH], work[MAX_PATH], desc[4][MAX_PATH], gtag[4][16]; const char *gd[4]; int ndesc, ngame, item; } GAME_PATHS;   /* item: the game's item when the inbox set was shown (pick.ini item=) */
 static char INBOX_SPR[MAX_PATH], INBOX_NAMES[MAX_PATH], INBOX_DESC[MAX_PATH], INBOX_KEPT[MAX_PATH], INBOX_WORK[MAX_PATH];
 static char INBOX_ROOT[MAX_PATH];      /* "" = EXEDIR\out (the real inbox); a self-test sets a sandbox (pixelhunter's F11) */
 static void inbox_paths(void) {
@@ -172,14 +172,14 @@ static int inbox_take(void) {
 }
 /* show the inbox set (on) or the game's sprites (off): the folders swapped, the names and items read again */
 static void inbox_show(int on) {
-    int i, k;
+    int i, k, was = S.item;
     if (on == INBOX_ON || S.busy) return;
     settings(1); stop_reshape();
     queue_save(); S.qrun = 0;          /* the queue is the set's own (WORK\queue.txt): saved here, the other set's read below */
     if (on) {
         snprintf(GAME_PATHS.spr, MAX_PATH, "%s", P_SPRITES); snprintf(GAME_PATHS.names, MAX_PATH, "%s", P_NAMES); snprintf(GAME_PATHS.work, MAX_PATH, "%s", WORK);
         GAME_PATHS.ndesc = N_DESC; for (i = 0; i < 4; i++) { snprintf(GAME_PATHS.desc[i], MAX_PATH, "%s", P_DESC[i]); GAME_PATHS.gd[i] = GAMEDIRS[i]; snprintf(GAME_PATHS.gtag[i], 16, "%s", GAMETAG[i]); }
-        GAME_PATHS.ngame = N_GAME;
+        GAME_PATHS.ngame = N_GAME; GAME_PATHS.item = S.item;
         snprintf(P_SPRITES, MAX_PATH, "%s", INBOX_SPR); snprintf(P_NAMES, MAX_PATH, "%s", INBOX_NAMES); snprintf(WORK, MAX_PATH, "%s", INBOX_WORK);
         N_DESC = 1; snprintf(P_DESC[0], MAX_PATH, "%s", INBOX_DESC);
         GAMEDIRS[0] = INBOX_KEPT; N_GAME = 1; snprintf(GAMETAG[0], 16, "kept");
@@ -189,9 +189,17 @@ static void inbox_show(int on) {
         N_GAME = GAME_PATHS.ngame;
     }
     INBOX_ON = on; mkdirs(WORK); queue_load();
+    S.upitem = -1;                     /* ComfyUI's picture is the other set's: never drawn from again */
     for (k = 0; k < 512; k++) { S.name[k][0] = 0; free(S.desc[k]); S.desc[k] = NULL; }
     load_names(); for (k = 0; k < N_DESC; k++) load_desc(P_DESC[k]);
     scan_items(); S.pos = 0;
+    if (!S.nlist && on) {     /* no picture to show: back to the game's set, so its item never stands under the inbox's folders (w1a item 2) */
+        vlog(VLOG_WARN, "inbox", "the inbox set has no 16 x 16 pictures to show (%s): the game's set stays", INBOX_SPR);
+        inbox_show(0);
+        for (i = 0; i < S.nlist; i++) if (S.list[i] == was) { choose(i); break; }
+        status("The inbox set has no 16 x 16 pictures to show: the game's pictures stay.");
+        return;
+    }
     if (S.nlist) choose(0);
     vlog(VLOG_INFO, "inbox", "%s: %d items", on ? "the inbox set shown" : "the game's sprites shown", S.nlist);
 }
