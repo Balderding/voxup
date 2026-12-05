@@ -27,6 +27,7 @@ static int item_fits(int k) {
     }
     return 1;
 }
+static int shown_order(int *ord, int *rank);     /* below: the grid's order (S: best guess first) */
 static int count_fits(void) { int i, n = 0; for (i = 0; i < S.nlist; i++) n += item_fits(S.list[i]); return n; }
 static void step_item(int dir) {        /* the next / earlier item the filter lets through */
     int i, p = S.pos;
@@ -124,17 +125,18 @@ static void redraw_one(int k) {
    their places, also while the round is still drawing. rejected.txt keeps it out when the item is loaded again; Ctrl+Z
    writes "UNREJECT MODEL SEED" and shows it again. */
 static void cull_one(int k) {
-    Round *R; Shot *s; char p[MAX_PATH], l[80]; int j, c;
+    Round *R; Shot *s; char p[MAX_PATH], l[80]; int j, c, ord[MAXSHOT], n, at = 0;
     if (!S.nr || S.cur >= S.nr) return;
     R = &S.r[S.cur]; if (k < 0 || k >= R->n) { status("Choose a picture first (click it or use the arrow keys), then N throws it out."); return; }
     s = &R->s[k];
     if (s->st == ST_DRAW || s->st == ST_WAIT) { status("Picture %d is still being drawn: throw it out when it is done.", k + 1); return; }
     if (s->st != ST_DONE || s->hid) return;
+    n = shown_order(ord, NULL); for (j = 0; j < n; j++) if (ord[j] == k) at = j;     /* the next one: as the grid shows them */
     itemdir(S.item, p, sizeof p); strcat(p, "\\rejected.txt"); snprintf(l, sizeof l, "%s %u", S.m[s->model].id, s->seed); append_line(p, l);
     s->hid = 1;
     c = UNDO_PUSH(S.cull, S.ncull); S.cull[c].item = S.item; S.cull[c].round = S.cur; S.cull[c].k = k; S.cull[c].model = s->model; S.cull[c].seed = s->seed; S.cull[c].seq = ++S.useq; S.cull[c].set = INBOX_ON;
     S.pv_for = -1; S.cmp_for = -1; S.sel = -1;
-    for (j = 1; j < R->n; j++) { int q = (k + j) % R->n; if (R->s[q].st == ST_DONE && !R->s[q].hid) { S.sel = q; break; } }
+    for (j = 1; j < n; j++) { int q = ord[(at + j) % n]; if (R->s[q].st == ST_DONE && !R->s[q].hid) { S.sel = q; break; } }
     vlog(VLOG_INFO, "pick", "%03d: %s seed %u thrown out (N)", S.item, S.m[s->model].id, s->seed);
     status("Picture %d thrown out, no new one drawn (Ctrl+Z brings it back).", k + 1);
 }
@@ -153,7 +155,8 @@ static void uncull(void) {
    with a score each: shape (how much of the sprite and the original's box at this size cover each other), colour
    (the mean distance of each pixel from the original's nearest colour), lone (pixels of a colour no neighbour has) */
 /* ref: the shape to match (the original 16 x 16, or the upright picture 32 x 32 for a drawing made from it) */
-static int score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
+/* the three numbers: fit %, col (0 when the colours are the original's own), lone per 100 pixels */
+static void score_parts(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, int *fit_o, int *col_o, int *lp_o) {
     int x, y, both = 0, any = 0, lone = 0, cnt = 0, i, np = 0; double cerr = 0; unsigned char pal[256][3];
     for (i = 0; i < 256; i++) if (S.orig[i * 4 + 3] >= 128 && np < 256) { pal[np][0] = S.orig[i * 4]; pal[np][1] = S.orig[i * 4 + 1]; pal[np][2] = S.orig[i * 4 + 2]; np++; }
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
@@ -166,12 +169,164 @@ static int score_sprite(const unsigned char *spr, int W, int H, const unsigned c
           for (j = 0; j < 4; j++) { int u = x + dx[j], v = y + dy[j]; const unsigned char *r; if (u < 0 || v < 0 || u >= W || v >= H) continue; r = spr + ((size_t)v * W + u) * 4; if (r[3] >= 128 && r[0] == q[0] && r[1] == q[1] && r[2] == q[2]) same = 1; }
           lone += !same; }
     }
+    *col_o = cnt ? (int)(cerr / cnt + 0.5) : 0; *lp_o = cnt ? (lone * 100 + cnt / 2) / cnt : 0; *fit_o = any ? both * 100 / any : 0;
+}
+static int score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
+    int fit, col, lp;
+    score_parts(spr, W, H, ref, rs, &fit, &col, &lp);
     {   /* col only when the colours are not the original's own (then it is always 0); lone per 100 pixels (review A13) */
-        int col = cnt ? (int)(cerr / cnt + 0.5) : 0, lp = cnt ? (lone * 100 + cnt / 2) / cnt : 0, fit = any ? both * 100 / any : 0;
         if (col) snprintf(o, (size_t)n, "fit %d%%  col %d  lone %d%%", fit, col, lp);
         else snprintf(o, (size_t)n, "fit %d%%  lone %d%%", fit, lp);
         return lp;        /* lone per 100 pixels: the set check uses it too (review 17) */
     }
+}
+/* ---------------------------------------------------------------- S: the grid in best-guess order (Settings > Extras).
+   The guess is made from Compare's numbers for each sprite as the settings make it now: the shape's fit counts twice,
+   the colour distance and the lone pixels count against it. Higher is better; it is only a guess. A shot without a
+   finished sprite has none and is shown after the others, in drawn order. Thrown-out ones (N) keep their place. */
+static int shot_guess(Shot *s, int *g) {
+    static unsigned char buf[128 * 128 * 4]; int w, h, fit, col, lp; unsigned v;
+    if (s->st != ST_DONE) return 0;
+    EnterCriticalSection(&S.cs);
+    if (!s->res || s->rw > 128 || s->rh > 128 || s->rw < 1 || s->rh < 1) { LeaveCriticalSection(&S.cs); return 0; }
+    if (s->gver == s->rver) { *g = s->guess; LeaveCriticalSection(&S.cs); return 1; }
+    w = s->rw; h = s->rh; v = s->rver; memcpy(buf, s->res, (size_t)w * h * 4);
+    LeaveCriticalSection(&S.cs);
+    if (s->src == FROM_UP && S.has_up) score_parts(buf, w, h, S.up, 32, &fit, &col, &lp);
+    else score_parts(buf, w, h, S.orig, 16, &fit, &col, &lp);
+    *g = 2 * fit - col - lp;
+    EnterCriticalSection(&S.cs); if (s->rver == v) { s->guess = *g; s->gver = v; } LeaveCriticalSection(&S.cs);
+    return 1;
+}
+/* ord: the shown round's shots as the grid shows them (cell i shows shot ord[i]); rank (by shot): 1 the best guess,
+   0 none. Without S (or with it off, or in the GUICy face) the drawn order, so nothing differs from before */
+static int shown_order(int *ord, int *rank) {
+    Round *R; int n, i, j, m = 0, k, g[MAXSHOT], has[MAXSHOT];
+    if (!S.nr || S.cur >= S.nr) return 0;
+    R = &S.r[S.cur]; n = R->n;
+    for (i = 0; i < n; i++) { ord[i] = i; if (rank) rank[i] = 0; }
+    if (!S.sorted || S.x_sort_off || FACE) return n;
+    for (i = 0; i < n; i++) { g[i] = 0; has[i] = shot_guess(&R->s[i], &g[i]); }
+    for (i = 0; i < n; i++) if (has[i]) ord[m++] = i;
+    for (k = m, i = 0; i < n; i++) if (!has[i]) ord[k++] = i;
+    for (i = 1; i < m; i++) { int x = ord[i]; j = i - 1; while (j >= 0 && g[ord[j]] < g[x]) { ord[j + 1] = ord[j]; j--; } ord[j + 1] = x; }   /* even guesses: drawn order */
+    if (rank) for (i = 0; i < m; i++) rank[ord[i]] = i + 1;
+    return n;
+}
+static int k_sort(int vk) {
+    (void)vk;
+    if (S.x_sort_off) { status("Best-guess order is off in Settings > Extras."); return 1; }
+    if (FACE) { status("Best-guess order (S) works in the Nuklear face for now: start voxup without --face guicy to use it."); return 1; }
+    S.sorted = !S.sorted;
+    if (S.sorted) {
+        int ord[MAXSHOT], rk[MAXSHOT], n = shown_order(ord, rk), i, g; char l[600]; size_t L = 0; l[0] = 0;
+        for (i = 0; i < n && L < sizeof l - 24; i++) {
+            L += (size_t)snprintf(l + L, sizeof l - L, "%s%d", i ? " " : "", ord[i] + 1);
+            if (rk[ord[i]] && shot_guess(&S.r[S.cur].s[ord[i]], &g)) L += (size_t)snprintf(l + L, sizeof l - L, "(%d)", g);
+        }
+        vlog(VLOG_INFO, "sort", "%03d round %d sorted by guess: %s", S.item, S.cur + 1, n ? l : "(no pictures)");
+        status("Sorted by guess: the best guess first (shape, colours, lone pixels). S again: the drawn order.");
+    } else status("The drawn order again (S sorts by guess).");
+    return 1;
+}
+/* ---------------------------------------------------------------- P: pins (Settings > Extras). Up to 8 chosen shots of
+   the item, from any of its rounds, kept in a strip in the Chosen panel and in NNN\pins.txt ("ROUND MODEL SEED", written
+   whole or not at all). A click on one chooses it again (its round shown). A pin whose drawing is thrown out or whose
+   file is gone is shown grey, "gone". */
+static void pins_free(void) {
+    int i;
+    for (i = 0; i < S.npin; i++) { if (S.pin[i].bm) DeleteObject(S.pin[i].bm); if (S.pin[i].grey) DeleteObject(S.pin[i].grey); }
+    S.npin = 0;
+}
+static void pin_drawing(int item, const struct Pin *p, int small, char *o, int n) {
+    Shot t; int m = find_model(p->mid);
+    o[0] = 0; if (m < 0) return;
+    memset(&t, 0, sizeof t); t.model = m; t.seed = p->seed; shotpath(item, &t, small, o, n);
+}
+static void pin_pics(struct Pin *p, int item) {     /* its 32 x 32 sprite (the -32.png beside the drawing), and grey */
+    char f[MAX_PATH]; int w, h, n, i; unsigned char *d;
+    p->bm = p->grey = NULL; p->chk = GetTickCount();
+    pin_drawing(item, p, 0, f, sizeof f); p->file = f[0] && exists(f);
+    pin_drawing(item, p, 1, f, sizeof f);
+    if (!f[0] || !exists(f) || !(d = stbi_load(f, &w, &h, &n, 4))) return;
+    if (w == 32 && h == 32) {
+        p->bm = mkbmp(d, 32, 32, 1, 0);
+        for (i = 0; i < 32 * 32; i++) { int v = (d[i * 4] * 30 + d[i * 4 + 1] * 59 + d[i * 4 + 2] * 11) / 100; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = (unsigned char)(50 + v / 4); }
+        p->grey = mkbmp(d, 32, 32, 1, 0);
+    }
+    stbi_image_free(d);
+}
+static void pins_load(int item) {
+    char p[MAX_PATH], *t, *l;
+    pins_free();
+    itemdir(item, p, sizeof p); strcat(p, "\\pins.txt");
+    if (!(t = read_all(p, NULL))) return;
+    for (l = strtok(t, "\r\n"); l && S.npin < 8; l = strtok(NULL, "\r\n")) {
+        struct Pin *q = &S.pin[S.npin]; memset(q, 0, sizeof *q);
+        if (sscanf(l, "%d %23s %u", &q->round, q->mid, &q->seed) != 3 || q->round < 0 || q->round >= MAXR) continue;
+        pin_pics(q, item); S.npin++;
+    }
+    free(t);
+    if (S.npin) vlog(VLOG_INFO, "pin", "%03d: %d pin(s) loaded", item, S.npin);
+}
+static void pins_save(void) {
+    char p[MAX_PATH], l[80]; Buf b = { 0 }; int i;
+    itemdir(S.item, p, sizeof p); mkdirs(p); strcat(p, "\\pins.txt");
+    for (i = 0; i < S.npin; i++) { snprintf(l, sizeof l, "%d %s %u\r\n", S.pin[i].round, S.pin[i].mid, S.pin[i].seed); buf_str(&b, l); }
+    write_all(p, b.p ? (char *)b.p : "", b.n); free(b.p);
+}
+static int pin_find(const struct Pin *p) {     /* the pinned shot in its round, finished and not thrown out; -1: none */
+    Round *R; int k;
+    if (p->round >= S.nr) return -1;
+    R = &S.r[p->round];
+    for (k = 0; k < R->n; k++) if (R->s[k].seed == p->seed && !strcmp(S.m[R->s[k].model].id, p->mid)) return R->s[k].st == ST_DONE && !R->s[k].hid ? k : -1;
+    return -1;
+}
+static int pin_gone(struct Pin *p) {
+    if (GetTickCount() - p->chk > 2000) { char f[MAX_PATH]; pin_drawing(S.item, p, 0, f, sizeof f); p->file = f[0] && exists(f); p->chk = GetTickCount(); }
+    return !p->file || pin_find(p) < 0;
+}
+static int pin_of_sel(void) {      /* the chosen shot's pin; -1: not pinned */
+    Shot *s; int i;
+    if (!S.nr || S.sel < 0 || S.sel >= S.r[S.cur].n) return -1;
+    s = &S.r[S.cur].s[S.sel];
+    for (i = 0; i < S.npin; i++) if (S.pin[i].round == S.cur && S.pin[i].seed == s->seed && !strcmp(S.pin[i].mid, S.m[s->model].id)) return i;
+    return -1;
+}
+static void pin_choose(int i) {      /* a click on pin i: its shot chosen, its round shown */
+    struct Pin *p; int k;
+    if (i < 0 || i >= S.npin) { status("There is no pin %d.", i + 1); return; }
+    p = &S.pin[i];
+    if (pin_gone(p) || (k = pin_find(p)) < 0) { status("Pin %d is gone: its drawing was thrown out or its file deleted. A right-click on the pin takes it off.", i + 1); return; }
+    if (S.cur != p->round) { S.cur = p->round; kick_reshape(); }
+    S.sel = k; S.pv_for = -1; S.cmp_for = -1; if (S.tab == 1) S.tab = 0;
+    status("Pin %d: round %d, picture %d chosen.", i + 1, p->round + 1, k + 1);
+}
+static void pin_drop(int i) {
+    if (i < 0 || i >= S.npin) return;
+    if (S.pin[i].bm) DeleteObject(S.pin[i].bm); if (S.pin[i].grey) DeleteObject(S.pin[i].grey);
+    memmove(S.pin + i, S.pin + i + 1, sizeof S.pin[0] * (size_t)(S.npin - i - 1)); S.npin--;
+    pins_save();
+}
+static int k_pin(int vk) {
+    Shot *s; int i;
+    (void)vk;
+    if (S.x_pins_off) { status("Pins are off in Settings > Extras."); return 1; }
+    if (FACE) { status("Pins (P) work in the Nuklear face for now: start voxup without --face guicy to use them."); return 1; }
+    if (!S.nr || S.sel < 0 || S.sel >= S.r[S.cur].n) { status("Choose a picture first (click it or use the arrow keys), then P pins it."); return 1; }
+    s = &S.r[S.cur].s[S.sel];
+    if ((i = pin_of_sel()) >= 0) { pin_drop(i); status("Pin taken off: round %d, picture %d (%d pinned).", S.cur + 1, S.sel + 1, S.npin); return 1; }
+    if (s->st != ST_DONE || s->hid) { status("Only a finished picture can be pinned."); return 1; }
+    if (S.npin >= 8) { status("8 pins at most: take one off first (choose it, then P)."); return 1; }
+    {   struct Pin *q = &S.pin[S.npin]; memset(q, 0, sizeof *q);
+        q->round = S.cur; snprintf(q->mid, sizeof q->mid, "%s", S.m[s->model].id); q->seed = s->seed;
+        pin_pics(q, S.item); S.npin++; pins_save(); }
+    status("Pinned: round %d, picture %d (%d of 8). A click on a pin chooses it again; P on it takes it off.", S.cur + 1, S.sel + 1, S.npin);
+    return 1;
+}
+static void pins_line(char *o, size_t n) {     /* the self-test's line: "1: round 1 erniet seed 123 (there)" ... */
+    int i; size_t l = 0; o[0] = 0;
+    for (i = 0; i < S.npin && l < n; i++) l += (size_t)snprintf(o + l, n - l, "%s%d: round %d %s seed %u (%s)", i ? "; " : "", i + 1, S.pin[i].round + 1, S.pin[i].mid, S.pin[i].seed, pin_gone(&S.pin[i]) ? "gone" : "there");
 }
 static void compare_make(Shot *s) {
     char p[MAX_PATH]; int dw, dh, nn, i, W, H, z; unsigned char *d; static unsigned char out[128 * 128 * 4];
@@ -204,18 +359,19 @@ static void after_keep(void) {          /* "After Keep: the next new item" */
 }
 static void keep_next(void) { int n = S.nkeeps; keep(); if (S.nkeeps != n) after_keep(); }
 static void move_sel(int dx, int dy) {
-    Round *R; int k;
+    Round *R; int k, ord[MAXSHOT], n, at = 0, i;
     if (!S.nr) return;
     R = &S.r[S.cur]; if (!R->n) return;
-    k = S.sel < 0 ? 0 : S.sel + dx + dy * (S.per > 0 ? S.per : 5);     /* up/down: a row of the grid as it is laid out now */
+    n = shown_order(ord, NULL); for (i = 0; i < n; i++) if (ord[i] == S.sel) at = i;   /* cells as the grid shows them (S) */
+    k = S.sel < 0 ? 0 : at + dx + dy * (S.per > 0 ? S.per : 5);     /* up/down: a row of the grid as it is laid out now */
     if (k < 0) k = 0;
-    if (k >= R->n) k = R->n - 1;
+    if (k >= n) k = n - 1;
     {   int d = dx + dy < 0 ? -1 : 1, q;      /* a thrown-out cell (N) is stepped over */
-        for (q = k; q >= 0 && q < R->n && R->s[q].hid; q += d) ;
-        if (q < 0 || q >= R->n) for (q = k; q >= 0 && q < R->n && R->s[q].hid; q -= d) ;
-        if (q < 0 || q >= R->n) return;
+        for (q = k; q >= 0 && q < n && R->s[ord[q]].hid; q += d) ;
+        if (q < 0 || q >= n) for (q = k; q >= 0 && q < n && R->s[ord[q]].hid; q -= d) ;
+        if (q < 0 || q >= n) return;
         k = q; }
-    S.sel = k; if (S.tab == 1) S.tab = 0;
+    S.sel = ord[k]; if (S.tab == 1) S.tab = 0;
 }
 static void fold_set(int side, int f);
 static void write_credits(void);     /* pick/inbox.c: CREDITS.txt for the kept inbox pictures (C) */
@@ -312,6 +468,8 @@ static const KeyDef KEYS[] = {
     { 'C', 0, 0, "C", "write the inbox set's CREDITS.txt", k_credits },
     { 'V', 0, 0, "V", "the kept set (Esc closes it)", k_kept },
     { 'B', 0, 0, "hold B", "the chosen one and the original swap", k_blink },
+    { 'S', 0, 0, "S", "sort by best guess / drawn order", k_sort },
+    { 'P', 0, 0, "P", "pin / unpin the chosen one", k_pin },
     { VK_F1, 0, 0, "F1", "presets", k_preset }, { VK_F2, 0, 0, "F2", "presets", k_preset }, { VK_F3, 0, 0, "F3", "presets", k_preset },
     { VK_F4, 0, 0, "F4", "presets", k_preset }, { VK_F5, 0, 0, "F5", "presets", k_preset }, { VK_F6, 0, 0, "F6", "presets", k_preset },
     { VK_F7, 0, 0, "F7", "presets", k_preset }, { VK_F8, 0, 0, "F8", "presets", k_preset }, { VK_F9, 0, 0, "F9", "presets", k_preset },

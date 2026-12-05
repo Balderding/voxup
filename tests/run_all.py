@@ -414,7 +414,8 @@ def t_keys():
     line = ([l.split("key list: ", 1)[1] for l in log.splitlines() if "[selftest] key list: " in l] or [""])[-1]
     want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
             "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
-            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "V: the kept set", "hold B: the chosen one and the original swap", "F1..F12: presets")
+            "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "V: the kept set", "hold B: the chosen one and the original swap",
+            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets")
     missing = [w for w in want if w not in line]
     q = os.path.join(T, "pick-selftest", "queue.txt")
     queued = os.path.exists(q) and "4" in open(q).read().split()
@@ -854,10 +855,89 @@ def t_gyface():
     report("--face guicy: the key list shown is made from the key table (V and B in it)", line != "" and not missing, "missing %s" % missing if missing else "ok")
 
 
+def round_rows(T, it=4, rd=0):
+    """rounds.txt's rows of one round: [model, seed] in drawn order (picture 1, 2 ...)"""
+    rt = os.path.join(T, "pick-selftest", "%03d" % it, "rounds.txt")
+    return [l.split()[1:3] for l in open(rt, encoding="utf-8").read().splitlines() if len(l.split()) >= 3 and int(l.split()[0]) == rd]
+
+
+def t_sort():
+    """S (Settings > Extras): a round of 4 whose drawings differ (noise of four strengths), S lists the pictures by the
+    guess, which is not the drawn order; Right then N twice throw out the first two shown, in that order"""
+    try:
+        import numpy as np
+        from PIL import Image
+    except ImportError:
+        return report("S: best-guess order", None, "needs numpy + Pillow")
+    T = seeded("sort"); d4 = os.path.join(T, "pick-selftest", "004")
+    for i, (m, s) in enumerate(round_rows(T)):          # picture 1 the noisiest, picture 2 clean
+        amt = (70, 0, 45, 20)[i]
+        if not amt: continue
+        f = os.path.join(d4, "%s-s%s.png" % (m, s)); a = np.asarray(Image.open(f).convert("RGB")).astype(int)
+        Image.fromarray(np.clip(a + np.random.default_rng(i).integers(-amt, amt + 1, a.shape), 0, 255).astype(np.uint8)).save(f)
+    log = run(T, ["4", "--key", "83", "--key", "39", "--key", "78", "--key", "78"])
+    line = ([l.split("sorted by guess: ", 1)[1] for l in log.splitlines() if "[sort] " in l and "sorted by guess: " in l] or [""])[-1]
+    order = [int(w.split("(")[0]) for w in line.split()] if line else []
+    culled = [int(l.split("Picture ")[1].split()[0]) for l in log.splitlines() if "[pick] Picture " in l and " thrown out" in l]
+    ok = sorted(order) == [1, 2, 3, 4] and order != [1, 2, 3, 4] and culled == order[:2] and " ERR " not in log
+    report("S: best-guess order differs from the drawn order; Right and N follow it", ok, "order %s, N threw out %s" % (line or "none", culled))
+    # --guesseval (read only): a planted kept.txt naming the guess's first one, in a copy without the thrown-out ones
+    G = os.path.join(T, "geval"); os.makedirs(os.path.join(G, "004"))
+    rows = round_rows(T)
+    open(os.path.join(G, "004", "rounds.txt"), "w").write("".join("0 %s %s\n" % (m, s) for m, s in rows))
+    for m, s in rows: shutil.copy(os.path.join(d4, "%s-s%s-32.png" % (m, s)), os.path.join(G, "004"))
+    if order: open(os.path.join(G, "004", "kept.txt"), "w").write("x seed %s (round 1)\n" % rows[order[0] - 1][1])
+    before = tree(G, skip=())
+    r = subprocess.run([A.exe, "--guesseval", G, A.sprites], capture_output=True, text=True, creationflags=HIDDEN)
+    ge = [l for l in r.stdout.splitlines() if l.startswith("004 round 1: kept seed")]
+    report("--guesseval: the kept shot's rank by each guess, nothing written", r.returncode == 0 and bool(ge) and "2fit-col-lone (S) " in ge[0] and "all items: 1 items" in r.stdout and tree(G, skip=()) == before,
+           ge[0] if ge else (r.stdout + r.stderr).strip()[-120:])
+
+
+def t_pins():
+    """P (Settings > Extras): round 1's picture 2 pinned while round 2 is shown; the pin is in pins.txt, kept over a
+    round change and a new start, and a click on it shows round 1 with that picture chosen; P on it again takes it off;
+    pinned again and thrown out (N), it shows as gone, also after a new start"""
+    T = seeded("pins"); run(T, ["4", "--fake-draw", "100", "--draw", A.model, "3"])
+    m, s = round_rows(T)[1]; pf = os.path.join(T, "pick-selftest", "004", "pins.txt")
+    def line(log, what): return ([l.split(what, 1)[1] for l in log.splitlines() if "[selftest] " + what in l] or [""])[-1]
+    def pins(): return open(pf, encoding="utf-8", newline="").read().split("\r\n") if os.path.exists(pf) else None
+    pick2 = ["--key", "36", "--key", "39", "--key", "39"]          # Home: round 1; Right twice: picture 2
+    l1 = run(T, ["4"] + pick2 + ["--key", "80", "--key", "35"])    # P, then End: round 2 again
+    want = "1: round 1 %s seed %s" % (m, s)
+    ok1 = "Pinned: round 1, picture 2" in l1 and pins() == ["0 %s %s" % (m, s), ""] and line(l1, "pins: ") == want + " (there)" and line(l1, "round line: ").startswith("Round 2 of 2")
+    l2 = run(T, ["4", "--pin", "1"])
+    ok2 = "1 pin(s) loaded" in l2 and "Pin 1: round 1, picture 2 chosen." in l2 and line(l2, "round line: ").startswith("Round 1 of 2") and line(l2, "pins: ") == want + " (there)"
+    l3 = run(T, ["4"] + pick2 + ["--key", "80"])
+    ok3 = "Pin taken off: round 1, picture 2 (0 pinned)" in l3 and pins() == [""]
+    l4 = run(T, ["4"] + pick2 + ["--key", "80", "--key", "78"])
+    l5 = run(T, ["4", "--pin", "1"])
+    ok4 = "Pinned: round 1, picture 2" in l4 and line(l4, "pins: ") == want + " (gone)" and line(l5, "pins: ") == want + " (gone)" and "Pin 1 is gone" in l5
+    report("P: a pin kept over a round change and a new start, a click shows it, P takes it off, thrown out shows gone",
+           ok1 and ok2 and ok3 and ok4 and " ERR " not in l1 + l2 + l3 + l4 + l5, "pin %s, again %s, off %s, gone %s" % (ok1, ok2, ok3, ok4))
+
+
+def t_extras_off():
+    """Settings > Extras off (pick.ini extra_sort=0, extra_pins=0): S and P only say so on the status line (no order, no
+    pin), and pick.ini keeps saying off; in the GUICy face (both on) they say they work in the Nuklear face for now"""
+    T = seeded("extras_off"); ini = os.path.join(T, "pick-selftest", "pick.ini")
+    open(ini, "ab").write(b"extra_sort=0\r\nextra_pins=0\r\n")
+    log = run(T, ["4", "--key", "83", "--key", "39", "--key", "80"])
+    after = open(ini, encoding="utf-8").read()
+    ok = ("Best-guess order is off in Settings > Extras." in log and "Pins are off in Settings > Extras." in log and "sorted by guess:" not in log
+          and not os.path.exists(os.path.join(T, "pick-selftest", "004", "pins.txt")) and "extra_sort=0" in after and "extra_pins=0" in after)
+    T2 = seeded("extras_gy"); lg = run(T2, ["4", "--face", "guicy", "--key", "83", "--key", "39", "--key", "80"])
+    ok_gy = "Best-guess order (S) works in the Nuklear face for now" in lg and "Pins (P) work in the Nuklear face for now" in lg
+    ini2 = open(os.path.join(T2, "pick-selftest", "pick.ini"), encoding="utf-8").read()
+    report("Extras off: S and P only say so; on (not written to pick.ini) in the GUICy face they point to the Nuklear face",
+           ok and ok_gy and "extra_" not in ini2, "off %s, GUICy %s" % (ok, ok_gy))
+
+
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
-          "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines}
+          "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
+          "sort": t_sort, "pins": t_pins, "extras": t_extras_off}
 
 
 def main():

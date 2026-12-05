@@ -203,7 +203,7 @@ static void unwrap(const char *s, char *o, int n) {
 static void set_res(Shot *s, const unsigned char *px, int w, int h, LONG gen, const ShrinkCtx *cx) {
     EnterCriticalSection(&S.cs);
     if (s->rw * s->rh != w * h || !s->res) { free(s->res); s->res = xmalloc((size_t)w * h * 4); }
-    memcpy(s->res, px, (size_t)w * h * 4); s->rw = w; s->rh = h; s->gen = gen;
+    memcpy(s->res, px, (size_t)w * h * 4); s->rw = w; s->rh = h; s->gen = gen; s->rver++;
     if (cx) shrink_grid_info(cx, &s->gcx, &s->gcy, &s->gstars); else { s->gcx = s->gcy = 0; s->gstars = -1; }
     LeaveCriticalSection(&S.cs);
 }

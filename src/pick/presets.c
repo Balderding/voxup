@@ -94,6 +94,7 @@ static int rejected_now(const char *rj, const char *m, unsigned seed) {
 /* an item: its pictures, description, and the rounds made before (rounds.txt: "ROUND MODEL SEED [upright]"; the
    pictures thrown out are in rejected.txt, "MODEL SEED", and not shown) */
 static void save_typed(void);       /* pick/engine.c */
+static void pins_load(int item);    /* pick/actions.c: the item's pins (P) */
 static void choose(int pos) {
     char p[MAX_PATH], *t; int item, w, h;
     unsigned char *d;
@@ -154,6 +155,7 @@ static void choose(int pos) {
     free(rj); }
     S.cur = S.nr ? S.nr - 1 : 0;
     read_kept(item);
+    pins_load(item);
     kick_reshape();
     if (S.desc_made && S.desc_word) status("%03d: its upright description was made from the other and still says \"%s\": fix it before drawing (the models follow the words).", item, S.desc_word);
     else if (S.desc_made) status("%03d: its upright description was made from the other one: check it before drawing.", item);

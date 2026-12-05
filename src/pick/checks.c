@@ -147,3 +147,94 @@ static int unitcheck_cli(int argc, char **argv) {
 }
 
 /* every item with an original picture (16 x 16 NNN.png in sprites =), minus voxup.ini's skip list */
+
+/* voxup --guesseval WORKDIR [SPRITES]: how S's guess ranks the shots the user kept (read only: nothing is written).
+   For each NNN\kept.txt in WORKDIR: the kept seed's round (rounds.txt), every shot of that round not thrown out
+   (rejected.txt), each shot's standard sprite (MODEL-sSEED-32.png) scored against the original (or NNN\upright.png for
+   an upright shot), and the kept shot's rank under each formula. Ties count against it (its rank is 1 + the shots
+   scored above it + half the ones even with it). Random: rank 1 1/n, top 3 min(3,n)/n, mean rank (n+1)/2.
+   One line per item, then a summary: all items, the even ones and the odd ones (a held-out half). */
+#define GE_NF 6
+static const char *GE_NAME[GE_NF] = { "2fit-col-lone (S)", "fit", "-col-lone", "-lone", "fit-lone", "fit-col" };
+static int ge_score(int f, int fit, int col, int lp) {
+    switch (f) { case 0: return 2 * fit - col - lp; case 1: return fit; case 2: return -col - lp; case 3: return -lp; case 4: return fit - lp; default: return fit - col; }
+}
+static int guesseval_cli(int argc, char **argv) {
+    const char *dir; char p[MAX_PATH], *kt, *rt, *rj, *l; int item, f, half;
+    double top1[3][GE_NF] = { { 0 } }, top3[3][GE_NF] = { { 0 } }, rsum[3][GE_NF] = { { 0 } }, e1[3] = { 0 }, e3[3] = { 0 }, er[3] = { 0 }; int nit[3] = { 0 };
+    static double ranks[GE_NF][512]; int nr = 0;
+    if (argc < 3) { fprintf(stderr, "voxup --guesseval WORKDIR [SPRITES]   (read only)\n"); return 255; }
+    dir = argv[2]; if (argc > 3) snprintf(P_SPRITES, MAX_PATH, "%s", argv[3]);
+    load_models();
+    for (item = 0; item < 512; item++) {
+        unsigned kseed = 0, seeds[MAXSHOT]; char mids[MAXSHOT][24]; int n = 0, krd = -1, k = -1, i, w, h, sc[GE_NF][MAXSHOT], has[MAXSHOT], src[MAXSHOT];
+        unsigned char *d, up[32 * 32 * 4]; int hasup = 0;
+        snprintf(p, sizeof p, "%s\\%03d\\kept.txt", dir, item);
+        if (!(kt = read_all(p, NULL))) continue;
+        if ((l = strstr(kt, " seed "))) kseed = (unsigned)strtoul(l + 6, NULL, 10);
+        free(kt);
+        snprintf(p, sizeof p, "%s\\%03d.png", P_SPRITES, item);
+        memset(S.orig, 0, sizeof S.orig);
+        if (!(d = stbi_load(p, &w, &h, &i, 4))) { printf("%03d: no original %s\n", item, p); continue; }
+        if (w == 16 && h == 16) memcpy(S.orig, d, sizeof S.orig);
+        stbi_image_free(d);
+        snprintf(p, sizeof p, "%s\\%03d\\upright.png", dir, item);
+        if ((d = stbi_load(p, &w, &h, &i, 4))) { if (w == 32 && h == 32) { memcpy(up, d, sizeof up); hasup = 1; } stbi_image_free(d); }
+        snprintf(p, sizeof p, "%s\\%03d\\rejected.txt", dir, item); rj = NULL;
+        {   char *rf = read_all(p, NULL); if (rf) { size_t m = strlen(rf); rj = xmalloc(m + 3); rj[0] = '\n'; memcpy(rj + 1, rf, m); rj[m + 1] = '\n'; rj[m + 2] = 0; free(rf);
+                                                   for (rf = rj; *rf; rf++) if (*rf == '\r') *rf = '\n'; } }
+        snprintf(p, sizeof p, "%s\\%03d\\rounds.txt", dir, item);
+        if (!(rt = read_all(p, NULL))) { printf("%03d: kept, no rounds.txt\n", item); free(rj); continue; }
+        {   char *t2 = _strdup(rt);       /* the kept seed's round first */
+            for (l = strtok(t2, "\r\n"); l; l = strtok(NULL, "\r\n")) { int rd; char m[24]; unsigned sd; if (sscanf(l, "%d %23s %u", &rd, m, &sd) == 3 && sd == kseed) krd = rd; }
+            free(t2); }
+        for (l = strtok(rt, "\r\n"); l && krd >= 0; l = strtok(NULL, "\r\n")) {
+            int rd; char m[24], sv[16] = ""; unsigned sd;
+            if (sscanf(l, "%d %23s %u %15s", &rd, m, &sd, sv) < 3 || rd != krd || n >= MAXSHOT) continue;
+            if (sd != kseed && rj && rejected_now(rj, m, sd)) continue;
+            for (i = 0; i < n && seeds[i] != sd; i++) ;
+            if (i < n) continue;
+            seeds[n] = sd; snprintf(mids[n], 24, "%s", m); src[n] = !strcmp(sv, "upright"); n++;
+        }
+        free(rt); free(rj);
+        if (krd < 0) { printf("%03d: kept seed %u not in rounds.txt\n", item, kseed); continue; }
+        for (i = 0; i < n; i++) {
+            int fit, col, lp;
+            snprintf(p, sizeof p, "%s\\%03d\\%s-s%u-32.png", dir, item, mids[i], seeds[i]);
+            has[i] = 0;
+            if (!exists(p) || !(d = stbi_load(p, &w, &h, &f, 4))) continue;
+            if (w <= 128 && h <= 128) {
+                if (src[i] && hasup) score_parts(d, w, h, up, 32, &fit, &col, &lp); else score_parts(d, w, h, S.orig, 16, &fit, &col, &lp);
+                for (f = 0; f < GE_NF; f++) sc[f][i] = ge_score(f, fit, col, lp);
+                has[i] = 1;
+            }
+            stbi_image_free(d);
+            if (seeds[i] == kseed) k = i;
+        }
+        {   int m = 0; for (i = 0; i < n; i++) m += has[i];
+            if (k < 0 || !has[k] || m < 2) { printf("%03d: round %d, kept seed %u: %s\n", item, krd + 1, kseed, k < 0 ? "its sprite file is gone" : "fewer than 2 shots"); continue; }
+            printf("%03d round %d: kept seed %u of %d:", item, krd + 1, kseed, m);
+            for (f = 0; f < GE_NF; f++) {
+                double above = 0, even = 0, rk;
+                for (i = 0; i < n; i++) if (has[i] && i != k) { above += sc[f][i] > sc[f][k]; even += sc[f][i] == sc[f][k]; }
+                rk = 1 + above + even / 2; ranks[f][nr] = rk;
+                printf("  %s %.1f", GE_NAME[f], rk);
+                for (half = 0; half < 3; half++) if (half == 0 || half == 1 + (nr & 1)) {
+                    top1[half][f] += rk <= 1.0; top3[half][f] += rk <= 3.0; rsum[half][f] += rk; }
+            }
+            printf("\n");
+            for (half = 0; half < 3; half++) if (half == 0 || half == 1 + (nr & 1)) { nit[half]++; e1[half] += 1.0 / m; e3[half] += (m < 3 ? m : 3) / (double)m; er[half] += (m + 1) / 2.0; }
+            nr++;
+        }
+    }
+    for (half = 0; half < 3; half++) {
+        static const char *HN[3] = { "all items", "first half (even)", "held-out half (odd)" };
+        printf("%s: %d items. random: top1 %.0f%%, top3 %.0f%%, mean rank %.2f\n", HN[half], nit[half], nit[half] ? 100 * e1[half] / nit[half] : 0, nit[half] ? 100 * e3[half] / nit[half] : 0, nit[half] ? er[half] / nit[half] : 0);
+        for (f = 0; f < GE_NF && nit[half]; f++) printf("    %-20s top1 %3.0f%%  top3 %3.0f%%  mean rank %.2f\n", GE_NAME[f], 100 * top1[half][f] / nit[half], 100 * top3[half][f] / nit[half], rsum[half][f] / nit[half]);
+    }
+    {   int i, j; double med; for (f = 0; f < GE_NF && nr; f++) {      /* the median rank */
+            double v[512]; memcpy(v, ranks[f], sizeof(double) * (size_t)nr);
+            for (i = 1; i < nr; i++) { double x = v[i]; j = i - 1; while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; } v[j + 1] = x; }
+            med = nr & 1 ? v[nr / 2] : (v[nr / 2 - 1] + v[nr / 2]) / 2; printf("median rank %-20s %.1f\n", GE_NAME[f], med); } }
+    return 0;
+}
