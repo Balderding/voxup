@@ -219,8 +219,9 @@ static void gyf_left(void) {
             gyf_textbox("##prompt", &doc, &sum, M->prompt, (int)sizeof M->prompt, 200);
             if (gyf_btn("Back to its standard prompt", 0, !busy)) wrap(std_prompt(M->edit), M->prompt, sizeof M->prompt, 34);
             /* a model that repaints the item's picture: how much it may change; its LoRA's strength (0 = none) */
-            if (M->sdimage == 2) { gy_row(2, (float[]){ 0, 96 }); gy_text("How much may change %%"); gy_spin_i("##strength", &M->strength, 5, 5, 100); gy_row(0, NULL); }
-            if (M->has_lora) { gy_row(2, (float[]){ 0, 96 }); gy_text("Its LoRA %%"); gy_spin_i("##lora", &M->lora_w, 5, 0, 200); gy_row(0, NULL); }
+            /* locked while a round draws: the worker draws with them and round-R.txt says them (w1a item 5) */
+            if (M->sdimage == 2) { gy_row(2, (float[]){ 0, 96 }); gy_text("How much may change %%"); if (busy) gy_disable_begin(); gy_spin_i("##strength", &M->strength, 5, 5, 100); if (busy) { gy_disable_end(); gy_tip("Locked while a round draws: its pictures are drawn and written down with the value it started with."); } gy_row(0, NULL); }
+            if (M->has_lora) { gy_row(2, (float[]){ 0, 96 }); gy_text("Its LoRA %%"); if (busy) gy_disable_begin(); gy_spin_i("##lora", &M->lora_w, 5, 0, 200); if (busy) { gy_disable_end(); gy_tip("Locked while a round draws: its pictures are drawn and written down with the value it started with."); } gy_row(0, NULL); }
         }
         gy_tree_end();
     }

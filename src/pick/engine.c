@@ -131,6 +131,7 @@ static void finish_shot(int item, int round, Shot *s, const void *pngb, size_t p
     snprintf(line, sizeof line, "%d %s %u%s", round, S.m[s->model].id, s->seed, s->src == FROM_UP ? " upright" : ""); append_line(path, line);
     s->st = ST_DONE;
 }
+static void round_desc(int item, int round, const char *mid, unsigned seed, char *d, int n);
 static DWORD WINAPI worker(LPVOID arg) {
     int item = S.item, rd = S.drawing_round, i, done = 0; Round *R = &S.r[rd];
     char desc[4096], (*tm)[4096] = xmalloc(sizeof(*tm) * MAXM); DWORD t0 = GetTickCount();
@@ -149,8 +150,13 @@ again:
 #endif
         for (;;) {
             Shot *s = NULL; int sd; DWORD t1;
+            EnterCriticalSection(&S.cs);        /* redraw_one sets ST_WAIT and writes its round-R.txt line under S.cs */
             for (i = 0; i < R->n; i++) if (R->s[i].st == ST_WAIT) { s = &R->s[i]; break; }
+            LeaveCriticalSection(&S.cs);
             if (!s) break;
+            /* the description this picture is written down with in round-R.txt: the round's, or its own "redraw" line
+               when it was thrown out after the box changed; so round-R.txt and the recipes say what it was drawn with (w1a item 5) */
+            round_desc(item, rd, S.m[s->model].id, s->seed, desc, sizeof desc);
             if (S.stop) { for (i = 0; i < R->n; i++) if (R->s[i].st == ST_WAIT) R->s[i].st = ST_STOP; break; }
             sd = use_sd(s->model);
             if (!sd && comfy_ok < 0) comfy_ok = comfy_ready() && upload_input(item);
@@ -165,6 +171,7 @@ again:
             if (sd) freed = 1;
 #endif
             InterlockedExchange(&S.sd_step, 0); InterlockedExchange(&S.sd_steps, 0); S.draw_t0 = t1 = GetTickCount();
+            vlog(VLOG_INFO, "draw", "%s seed %u: \"%.200s\"", S.m[s->model].id, s->seed, desc);
             s->st = ST_DRAW;
             status("Drawing %d of %d: %s seed %u%s%s", (int)(s - R->s) + 1, R->n, S.m[s->model].name, s->seed, sd ? " (built-in)" : "",
                    s->model != last_model ? " (loading the model first)" : "");

@@ -501,7 +501,7 @@ static float dpi_of(HWND w) {
 #include "pick/gy_frame.c"
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
-    int test_upload = 0, test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
+    int test_busy_redraw = 0, test_upload = 0, test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
     int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
@@ -517,6 +517,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--churn") && i + 1 < argc) test_churn = atoi(argv[++i]);              /* after the keeps: that many setting changes, each its own undo entry */
             else if (!strcmp(argv[i], "--undos") && i + 1 < argc) test_undo += atoi(argv[++i]);              /* Ctrl+Z that many times (after the keeps) */
             else if (!strcmp(argv[i], "--switch")) test_switch++;                                         /* after the keeps, before the undos: the other set shown */
+            else if (!strcmp(argv[i], "--busy-redraw")) test_busy_redraw = 1;                           /* while the round draws: the description changed, a finished picture drawn again */
             else if (!strcmp(argv[i], "--upload-check")) test_upload = 1;                             /* the models' picture "sent" (logged, no ComfyUI) twice: before and after --switch */
             else if (!strcmp(argv[i], "--indexed")) test_indexed = 1;                                   /* "Keep writes an indexed PNG" on */
             else if (!strcmp(argv[i], "--cull") && i + 1 < argc) test_cull = atoi(argv[++i]);              /* N pressed on that many finished pictures while the round still draws */
@@ -704,6 +705,14 @@ static int gui(int argc, char **argv) {
         if (!FACE) nk_gdi_render(nk_rgb(30, 32, 38));
         frames++;
         if (shot && test_quit_loading && SD_LOADING) { vlog(VLOG_INFO, "selftest", "closing while a model loads"); break; }
+        if (shot && test_busy_redraw && S.busy && S.nr && S.drawing_round == S.cur) {   /* X on a finished picture while the round draws, the box changed first */
+            Round *R = &S.r[S.cur]; int q, waiting = 0;
+            for (q = 0; q < R->n; q++) waiting += R->s[q].st == ST_WAIT;
+            for (q = 0; q < R->n && waiting; q++) if (R->s[q].st == ST_DONE && !R->s[q].hid) {
+                wrap("a test item, drawn again with new words", S.descbuf, sizeof S.descbuf, 34);
+                redraw_one(q); vlog(VLOG_INFO, "selftest", "--busy-redraw: picture %d, new seed %u, %d waiting", q + 1, R->s[q].seed, waiting);
+                test_busy_redraw = 0; break; }
+        }
         if (shot && test_cull && S.busy && S.nr && S.drawing_round == S.cur) {   /* N while the round still draws */
             Round *R = &S.r[S.cur]; int q, waiting = 0;
             for (q = 0; q < R->n; q++) waiting += R->s[q].st == ST_WAIT;

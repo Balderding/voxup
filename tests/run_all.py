@@ -391,6 +391,21 @@ def t_comfy_dies():
     report("ComfyUI dying mid-job: the picture fails in seconds, not 20 minutes", ok1 and ok2, "voxup's own: %.0f s, one already running: %.0f s" % (dt1, dt2))
 
 
+def t_busy_redraw():
+    """w1a item 5: a picture thrown out (X) while its round still draws, after the description box changed, is drawn
+    with the words its round-R.txt "redraw" line names (the worker kept the words of the round's start before)"""
+    T = folder("busyredraw")
+    log = run(T, ["4", "--fake-draw", "700", "--draw", A.model, "3", "--busy-redraw"])
+    new = "a test item, drawn again with new words"
+    hit = [l for l in log.splitlines() if "[selftest] --busy-redraw: picture" in l]
+    seed = hit[0].split("new seed ")[1].split(",")[0] if hit else "?"
+    drawn = [l.split("[draw] ", 1)[1] for l in log.splitlines() if "[draw] %s seed %s:" % (A.model, seed) in l]
+    rp = os.path.join(T, "pick-selftest", "004", "round-1.txt")
+    rt = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
+    ok = bool(hit) and len(drawn) == 1 and ('"%s"' % new) in drawn[0] and ("redraw %s %s description: %s" % (A.model, seed, new)) in rt
+    report("X while the round draws: the new picture is drawn with the words round-R.txt names", ok, drawn[0] if drawn else "no redraw seen")
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -735,7 +750,7 @@ def t_gyface():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay}
 

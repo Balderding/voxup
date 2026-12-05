@@ -100,6 +100,10 @@ static void redraw_one(int k) {
         if ((t2 = read_all(rp, NULL)) && (q2 = strstr(t2, "\ndescription: "))) { q2 += 14; if ((e2 = strpbrk(q2, "\r\n"))) *e2 = 0; snprintf(was, sizeof was, "%s", q2); }
         free(t2);
         if (strcmp(was, now)) { snprintf(line, sizeof line, "redraw %s %u description: %s", S.m[s->model].id, sd, now); append_line(rp, line); }
+        {   const Model *M = &S.m[s->model]; char st[40] = "", lo[40] = "";      /* drawn with the values as they are now (w1a item 5) */
+            if (M->sdimage == 2) snprintf(st, sizeof st, " strength %d%%", M->strength);
+            if (M->has_lora) snprintf(lo, sizeof lo, " LoRA %d%%", M->lora_w);
+            if (st[0] || lo[0]) { snprintf(line, sizeof line, "redraw %s %u settings:%s%s", M->id, sd, st, lo); append_line(rp, line); } }
     }
     {   int running = S.busy != 0;       /* tested under S.cs: the worker looks again under it before it ends */
         if (!running) { S.drawing_round = S.cur; S.stop = 0; InterlockedExchange(&S.busy, 1); }

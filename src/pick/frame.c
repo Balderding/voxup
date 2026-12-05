@@ -288,8 +288,13 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                 nk_layout_row_dynamic(ctx, 26, 1);
                 if (button(ctx, "Back to its standard prompt", 0, !busy)) wrap(std_prompt(M->edit), M->prompt, sizeof M->prompt, 34);
                 /* a model that repaints the item's picture: how much it may change; its LoRA's strength (0 = none) */
-                if (M->sdimage == 2) { nk_layout_row_dynamic(ctx, 24, 1); nk_property_int(ctx, "#How much may change %:", 5, &M->strength, 100, 5, 1); }
-                if (M->has_lora) { nk_layout_row_dynamic(ctx, 24, 1); nk_property_int(ctx, "#Its LoRA %:", 0, &M->lora_w, 200, 5, 1); }
+                /* locked while a round draws: the worker draws with them and round-R.txt says them (w1a item 5) */
+                if (M->sdimage == 2) { struct nk_rect pb; nk_layout_row_dynamic(ctx, 24, 1); pb = nk_widget_bounds(ctx);
+                    if (busy) nk_widget_disable_begin(ctx); nk_property_int(ctx, "#How much may change %:", 5, &M->strength, 100, 5, 1); if (busy) nk_widget_disable_end(ctx);
+                    if (busy && nk_input_is_mouse_hovering_rect(&ctx->input, pb)) nk_ext_tooltip(ctx, "Locked while a round draws: its pictures are drawn and written down with the value it started with."); }
+                if (M->has_lora) { struct nk_rect pb; nk_layout_row_dynamic(ctx, 24, 1); pb = nk_widget_bounds(ctx);
+                    if (busy) nk_widget_disable_begin(ctx); nk_property_int(ctx, "#Its LoRA %:", 0, &M->lora_w, 200, 5, 1); if (busy) nk_widget_disable_end(ctx);
+                    if (busy && nk_input_is_mouse_hovering_rect(&ctx->input, pb)) nk_ext_tooltip(ctx, "Locked while a round draws: its pictures are drawn and written down with the value it started with."); }
             }
             nk_tree_pop(ctx);
         }
