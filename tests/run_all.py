@@ -326,6 +326,18 @@ def t_inbox_skip():
            "skip: %s, empty set: %s" % ("ok" if ok_a else "inbox-set kept 004" if bad_a else "not 1 item", "ok" if ok_b else "inbox-set kept 004" if bad_b else "not back to the game's set"))
 
 
+def t_pickini():
+    """w1a item 3: a setting changed while the inbox set is shown goes to the game set's pick.ini (the one read at the
+    start), with the game's item; the inbox set gets no pick.ini of its own"""
+    T = folder("pickini"); sb = inbox_sb(T)
+    run(T, ["4", "--inbox", "--inbox-dir", sb, "--key", "51"])      # key 3: the third panel, while the inbox set is shown
+    gp = os.path.join(T, "pick-selftest", "pick.ini"); ip = os.path.join(sb, "inbox-set", "pick", "pick.ini")
+    g = open(gp, encoding="utf-8", newline="").read() if os.path.exists(gp) else ""
+    ok = "\ntab=2\r" in g and g.startswith("item=4\r") and not os.path.exists(ip)
+    report("pick.ini: a change made while the inbox set is shown is kept in the game's pick.ini", ok,
+           "game pick.ini: %s, %s; inbox pick.ini %s" % ("tab=2" if "\ntab=2\r" in g else "tab not 2", g.split("\r")[0] or "missing", "there" if os.path.exists(ip) else "none"))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -670,7 +682,7 @@ def t_gyface():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay}
 

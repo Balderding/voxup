@@ -316,12 +316,15 @@ static void save_bmp(const char *path, int W, int H) {      /* the window's real
     else vlog(VLOG_ERR, "selftest", "could not write %s: %s", path, vlog_errno());
     free(px);
 }
+/* the window's settings: ONE pick.ini, in the game set's work folder, also while the inbox set is shown (WORK is the
+   inbox's then, and startup reads only the game's: a change made there was lost; review 12-03, w1a item 3). item= is
+   the game's item. An item's own settings stay in its own set (NNN shrink.txt) */
 static void settings(int save) {
-    char p[MAX_PATH], *t, *q; snprintf(p, sizeof p, "%s\\pick.ini", WORK);
+    char p[MAX_PATH], *t, *q; snprintf(p, sizeof p, "%s\\pick.ini", INBOX_ON ? GAME_PATHS.work : WORK);
     int i, m, any = 0;
     if (save) {       /* item=NNN, then n.ID=N: how many pictures each model draws */
         Buf b = { 0 }; char l[80];
-        snprintf(l, sizeof l, "item=%d\r\n", S.item); buf_str(&b, l);
+        snprintf(l, sizeof l, "item=%d\r\n", INBOX_ON ? GAME_PATHS.item : S.item); buf_str(&b, l);
         const ShrinkOpt *g = S.own_opt ? &S.gopt : &S.opt;      /* the common settings (an item's own are in its folder) */
         if (S.own_opt) item_opt_save(S.item);
         for (i = 0; SHRINK_KEYS[i]; i++) { int v; shrink_get(g, SHRINK_KEYS[i], &v); snprintf(l, sizeof l, "shrink.%s=%d\r\n", SHRINK_KEYS[i], v); buf_str(&b, l); }
