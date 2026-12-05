@@ -67,8 +67,10 @@ static void pins_strip(struct nk_context *ctx) {
     if (drop >= 0) { pin_drop(drop); status("Pin %d taken off (%d pinned).", drop + 1, S.npin); }
     else if (click >= 0) pin_choose(click);
 }
+static int tr_is_open(void); static int triage_frame(struct nk_context *ctx, int W, int H);    /* pick/triage.c: T */
 static int gui_frame(struct nk_context *ctx, int W, int H) {
     char lab[700]; int i, busy = S.busy != 0, gw;
+    if (tr_is_open()) return triage_frame(ctx, W, H);      /* the triage sheet over the whole window */
     nk_ext_frame(GetTickCount());
     if (!nk_begin(ctx, "voxup", nk_rect(0, 0, (float)W, (float)H), NK_WINDOW_NO_SCROLLBAR)) { nk_end(ctx); return 0; }
     if (S.unfocus) { nk_edit_unfocus(ctx); S.unfocus = 0; }
@@ -147,6 +149,11 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
             if (button(ctx, "Queue found", 0, S.find[0] != 0)) queue_add_fits();
             if (S.qrun) { snprintf(lab, sizeof lab, "Stop queue (%d)", S.nq); if (button(ctx, lab, 0, 1)) S.qrun = 0; }
             else { snprintf(lab, sizeof lab, "Run queue (%d)", S.nq); if (button(ctx, lab, S.nq > 0, S.nq > 0 && !busy)) { S.qrun = 1; status("Running the queue: a round for each of %d item(s).", S.nq); } }
+        }
+        if (!S.x_report_off) {     /* H's progress line (Settings > Extras) */
+            struct nk_rect pb; progress_text(lab, sizeof lab);
+            nk_layout_row_dynamic(ctx, 18, 1); pb = nk_widget_bounds(ctx); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM);
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, pb)) { char tip[800]; snprintf(tip, sizeof tip, "%s. H writes the set report (report.html) and opens it.", lab); nk_ext_tooltip(ctx, tip); }
         }
         /* the three before pictures: the original, our tool's enlarged one, the upright one (voxup.ini upright =) */
         /* the three before pictures (the original, our tool's enlarged one, the upright one): a click on one = the

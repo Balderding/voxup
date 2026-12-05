@@ -22,6 +22,7 @@ static int contrast_report(struct nk_context *ctx) {
     PAIR("white / main button", nk_rgb(255, 255, 255), BLUE); PAIR("white / main button hovered", nk_rgb(255, 255, 255), BLUEH);
     PAIR("light grey / window", nk_rgb(215, 215, 220), win);
     PAIR("BLUET / guess rank (S)", BLUET, nk_rgb(30, 32, 38)); PAIR("DIM / gone pin (P)", DIM, nk_rgb(36, 38, 44));
+    PAIR("light grey / triage row (T)", nk_rgb(215, 215, 220), cell);
     for (i = 0; i < 6; i++) PAIR("a model's colour / window", MODEL_COL[i], win);
 #undef PAIR
     for (i = 0; i < n; i++) { double c = contrast(P[i].fg, P[i].bg); low += c < 4.5;
@@ -95,18 +96,23 @@ static void s_note(struct nk_context *ctx, const char *t) { nk_ext_wrap_label(ct
 static void settings(int save);
 /* Settings > Extras: each new helper on or off (on at first; pick.ini says only the ones turned off). Off, its key only
    says so on the status line */
-static void extras_set(int sort_on, int pins_on) {
-    if (sort_on == !S.x_sort_off && pins_on == !S.x_pins_off) return;
-    S.x_sort_off = !sort_on; S.x_pins_off = !pins_on;
+static void tr_close(void);      /* pick/triage.c */
+static void extras_set(int sort_on, int pins_on, int report_on, int triage_on) {
+    if (sort_on == !S.x_sort_off && pins_on == !S.x_pins_off && report_on == !S.x_report_off && triage_on == !S.x_triage_off) return;
+    S.x_sort_off = !sort_on; S.x_pins_off = !pins_on; S.x_report_off = !report_on; S.x_triage_off = !triage_on;
     if (S.x_sort_off) S.sorted = 0;
+    if (S.x_triage_off) tr_close();
     settings(1);
 }
 static void extras_rows(struct nk_context *ctx) {
-    int so = !S.x_sort_off, po = !S.x_pins_off;
+    int so = !S.x_sort_off, po = !S.x_pins_off, ro = !S.x_report_off, to = !S.x_triage_off;
     s_check(ctx, "Best-guess order (S)", &so);
     s_check(ctx, "Pins (P)", &po);
-    extras_set(so, po);
+    s_check(ctx, "Set report (H)", &ro);
+    s_check(ctx, "Triage sheet (T)", &to);
+    extras_set(so, po, ro, to);
     s_note(ctx, "S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item).");
+    s_note(ctx, "H writes report.html (each kept sprite with its original and drawing) and opens it. T: one row per item with its best guesses; Enter keeps one.");
 }
 static void settings_panel(struct nk_context *ctx) {
     static const char *const SIZE[] = { "16 x 16", "32 x 32", "Any size (type it)" }, *const FIT[] = { "The original's box", "The whole sprite", "Stretched to fill" };

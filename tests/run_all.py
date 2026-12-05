@@ -933,11 +933,121 @@ def t_extras_off():
            ok and ok_gy and "extra_" not in ini2, "off %s, GUICy %s" % (ok, ok_gy))
 
 
+def private_hits(html):
+    """what the set report must never hold: a drive letter path, backslash-Users, the user's or the computer's name. The base64
+    pictures are left out first (random letters could spell a short name)"""
+    import re
+    text = re.sub(r"base64,[^\"]*", "base64,", html)
+    hits = re.findall(r"(?<![A-Za-z])[A-Za-z]:[\\/]", text)
+    if re.search(r"\\users", text, re.I): hits.append("\\Users")
+    for env in ("USERNAME", "COMPUTERNAME"):
+        v = os.environ.get(env, "")
+        if len(v) >= 2 and v.lower() in text.lower(): hits.append(env)
+    return hits
+
+
+def t_report():
+    """H, the set report (Settings > Extras): a real keep of 004 (with its recipe and drawing), three planted keeps (one
+    bad for the set check, one whose kept.txt names a private path and the user's name); H writes report.html (not
+    opened in a self-test) with every kept item, the set check's reason and the progress line; the privacy scan finds
+    nothing (and does find a planted path, so the scan itself works). Off in Extras: nothing written. The GUICy face
+    writes it too"""
+    import re
+    T = seeded("report"); run(T, ["4", "--keep"])
+    plant_kept(T, {1: made_sprite(1, 1, 0), 2: made_sprite(2, 1, 0), 3: made_sprite(3, 2, 30)})
+    who = os.environ.get("USERNAME", "someone")
+    open(os.path.join(T, "pick-selftest", "002", "kept.txt"), "w").write(
+        "ERNIE turbo seed 5 (round 1, 32x32, palette C:\\Users\\%s\\pal.hex from %s, 2026-12-04_101010)\nrecipe: 1\nmodel: erniet\nseed: 5\n" % (who, who))
+    rp = os.path.join(T, "pick-selftest", "report.html")
+    log = run(T, ["4", "--key", "72"])
+    html = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
+    shutil.copy(rp, os.path.join(T, "report-sample.html")) if html else None
+    items = [it for it in (1, 2, 3, 4) if "<h2>%03d " % it in html]
+    m4 = re.search(r"seed (\d+) \(round 1", open(os.path.join(T, "pick-selftest", "004", "kept.txt")).read())
+    seed4 = m4.group(1) if m4 else "?"
+    hits = private_hits(html)
+    scan_works = private_hits('<p>C:\\x</p>') and private_hits('a "d:/y"') and not private_hits('<a href="https://x">') and private_hits("data base64,abc\" X:\\q")
+    ok = (items == [1, 2, 3, 4] and "erniet-s%s.png" % seed4 in html and "<dt>Seed</dt><dd>%s</dd>" % seed4 in html
+          and "the outline is 2 pixels thick" in html and "Not kept yet:" in html and "<script" not in html.lower() and "image-rendering:pixelated" in html
+          and "(a file)" in html and html.count("data:image/png;base64,") == 9
+          and "[report] wrote report.html: 4 kept of " in log and re.search(r"kept 4 of \d+, 0 queued, \d+ marked by the set check", log) and "self-test: report.html not opened" in log
+          and not hits and scan_works and " ERR " not in log)
+    report("H: report.html with every kept item, the set check and the progress line; privacy scan clean", bool(ok),
+           "items %s, %d bytes, %d pictures, private hits %s, scan works %s" % (items, len(html), html.count("data:image/png;base64,"), hits, bool(scan_works)))
+    T2 = seeded("report_off"); run(T2, ["4", "--keep"])
+    open(os.path.join(T2, "pick-selftest", "pick.ini"), "ab").write(b"extra_report=0\r\n")
+    l2 = run(T2, ["4", "--key", "72"]); ini = open(os.path.join(T2, "pick-selftest", "pick.ini"), encoding="utf-8").read()
+    off = "The set report is off in Settings > Extras." in l2 and not os.path.exists(os.path.join(T2, "pick-selftest", "report.html")) and "extra_report=0" in ini
+    T3 = seeded("report_gy"); run(T3, ["4", "--keep"]); l3 = run(T3, ["4", "--face", "guicy", "--key", "72"])
+    gy_html = open(os.path.join(T3, "pick-selftest", "report.html"), encoding="utf-8").read() if os.path.exists(os.path.join(T3, "pick-selftest", "report.html")) else ""
+    gy = "<h2>004 " in gy_html and not private_hits(gy_html) and "[report] wrote report.html: 1 kept" in l3
+    report("H: off in Extras writes nothing; the GUICy face writes report.html too", off and gy, "off %s, GUICy %s" % (off, gy))
+    # the inbox set (a sandbox): the kept picture's credit line, as CREDITS.txt gives it
+    T4 = folder("report_inbox"); sb = os.path.join(T4, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
+    shutil.copy(os.path.join(A.sprites, "001.png"), os.path.join(inbox, "a_ccby.png"))
+    with open(os.path.join(inbox, "a_ccby.LICENSE.txt"), "w", encoding="utf-8", newline="") as f:
+        f.write("Title       : Gold Sword\r\nAuthor      : Ann Artist\r\nSource      : OpenGameArt\r\nLicense     : CC-BY 4.0\r\nSource URL  : https://example.org/gold-sword\r\n")
+    aged(inbox)
+    run(T4, ["0", "--inbox", "--inbox-dir", sb, "--fake-draw", "100", "--draw", A.model, "1", "--keep"])
+    l4 = run(T4, ["0", "--inbox", "--inbox-dir", sb, "--key", "72"])
+    found = [os.path.join(r, f) for r, _, fs in os.walk(sb) for f in fs if f == "report.html"]
+    ih = open(found[0], encoding="utf-8").read() if found else ""
+    cr = "Gold Sword by Ann Artist. Licence: CC-BY 4.0. Source: https://example.org/gold-sword (credit needed)" in ih
+    report("H: the inbox set's report gives each kept picture's credit line; privacy scan clean", cr and "Set report: the inbox set" in ih and not private_hits(ih) and " ERR " not in l4,
+           "credit %s, private hits %s, %s" % (cr, private_hits(ih), "found" if found else "no report.html"))
+
+
+def t_triage():
+    """T, the triage sheet (Settings > Extras): opens on the shown item; Right then Enter keeps its second best guess
+    through the normal Keep: keep.txt and kept.txt name that seed and the game's data 004.png is byte-equal to a plain
+    Keep of the same picture; --undo (Ctrl+Z's undo_any) takes it back; Down then Q queues the next item; End on a big
+    set holds pictures for the rows on screen only; off in Extras (and in the GUICy face) T only says so"""
+    import re
+    src = seeded("triage_src")
+    def copy(name):
+        T = folder(name)
+        shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
+        return T
+    T = copy("triage"); log = run(T, ["4", "--key", "84", "--key", "39", "--key", "13"]); shutil.copy(os.path.join(T, "shot.bmp"), os.path.join(T, "triage.bmp"))
+    m = re.search(r"\[triage\] Enter: 004 (\S+) seed (\d+) kept \(round 1, picture (\d+), best guess 2 of (\d+)\)", log)
+    data = os.path.join(T, "pick-selftest", "selftest-game", "data", "004.png")
+    kt = open(os.path.join(T, "pick-selftest", "keep.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(T, "pick-selftest", "keep.txt")) else ""
+    kd = open(os.path.join(T, "pick-selftest", "004", "kept.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(T, "pick-selftest", "004", "kept.txt")) else ""
+    same = False
+    if m:
+        R = copy("triage_ref"); run(R, ["4", "--keep-pick", m.group(3), "--keep"])
+        ref = os.path.join(R, "pick-selftest", "selftest-game", "data", "004.png")
+        same = os.path.exists(data) and os.path.exists(ref) and sha(data) == sha(ref)
+    ok1 = bool(m) and "[triage] open: " in log and ("seed %s " % m.group(2)) in kt and (" seed %s (round 1" % m.group(2)) in kd and same and " ERR " not in log
+    report("T: Enter keeps the chosen best guess through Keep (keep.txt, kept.txt, data 004.png = a plain Keep of it)", ok1,
+           "kept %s, equal to a plain Keep %s" % (m.group(0).split("Enter: ")[1] if m else "nothing", same))
+    U = copy("triage_undo"); lu = run(U, ["4", "--key", "84", "--key", "13", "--undo"])
+    du = os.path.join(U, "pick-selftest", "selftest-game", "data", "004.png")
+    ku = open(os.path.join(U, "pick-selftest", "keep.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(U, "pick-selftest", "keep.txt")) else ""
+    ok2 = "[triage] Enter: 004 " in lu and "keep is undone" in lu and not os.path.exists(du) and "UNDONE" in ku and not os.path.exists(os.path.join(U, "pick-selftest", "004", "kept.txt"))
+    Q = copy("triage_q"); lq = run(Q, ["4", "--key", "84", "--key", "40", "--key", "81"])
+    mq = re.search(r"\[triage\] Q: (\d+) on the queue", lq)
+    qf = os.path.join(Q, "pick-selftest", "queue.txt")
+    ok3 = bool(mq) and int(mq.group(1)) != 4 and os.path.exists(qf) and str(int(mq.group(1))) in open(qf).read().split()
+    report("T: undo takes the keep back; Down then Q queues the next item", ok2 and ok3, "undo %s, queue %s" % (ok2, mq.group(1) if mq else None))
+    G = copy("triage_gdi"); lg = run(G, ["4", "--key", "84", "--key", "35"])
+    rows = re.findall(r"\[triage\] rows (\d+)-(\d+) of (\d+) on screen: (\d+) pictures held \(at most (\d+)\)", lg)
+    last = rows[-1] if rows else None
+    ok4 = bool(last) and len(rows) >= 2 and int(last[1]) == int(last[2]) and int(last[2]) > 100 and int(last[3]) <= int(last[4]) and int(last[0]) > 1
+    O = copy("triage_off"); open(os.path.join(O, "pick-selftest", "pick.ini"), "ab").write(b"extra_triage=0\r\n")
+    lo = run(O, ["4", "--key", "84"])
+    lgy = run(copy("triage_gy"), ["4", "--face", "guicy", "--key", "84"])
+    ok5 = "The triage sheet is off in Settings > Extras." in lo and "[triage] open" not in lo and "The triage sheet (T) works in the Nuklear face for now" in lgy and "[triage] open" not in lgy
+    report("T: only the rows on screen hold pictures (End on a big set); off in Extras or in the GUICy face T only says so", ok4 and ok5,
+           "last %s, off/GUICy %s" % ("rows %s-%s of %s: %s held (at most %s)" % last if last else "none", ok5))
+
+
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
-          "sort": t_sort, "pins": t_pins, "extras": t_extras_off}
+          "sort": t_sort, "pins": t_pins, "extras": t_extras_off,
+          "report": t_report, "triage": t_triage}
 
 
 def main():
