@@ -147,11 +147,13 @@ static void gyf_settings(void) {
         gyf_note("Helps drawings with loose specks at their edge; it can trim thin tips too.");
     }
     if (gyf_section("Extras", 9)) {      /* the same switches as the Nuklear face's (extras_set, pick/settings_ui.c) */
-        int so = !S.x_sort_off, po = !S.x_pins_off;
+        int so = !S.x_sort_off, po = !S.x_pins_off, ro = !S.x_report_off, to = !S.x_triage_off;
         gyf_scheck("Best-guess order (S)", &so);
         gyf_scheck("Pins (P)", &po);
-        extras_set(so, po);
-        gyf_note("S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item). Both work in the Nuklear face for now.");
+        gyf_scheck("Set report (H)", &ro);
+        gyf_scheck("Triage sheet (T)", &to);
+        extras_set(so, po, ro, to);
+        gyf_note("S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item). Both work in the Nuklear face for now. H writes report.html and opens it. T, the triage sheet, works in the Nuklear face for now.");
     }
     gy_row(2, (float[]){ 0, 0 });
     if (gyf_btn("Back to Lanczos", 0, 1)) shrink_defaults(o);

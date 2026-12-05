@@ -5,7 +5,8 @@
    than the game takes). An item marked kept whose picture is gone is counted, not shown. */
 #define OV_KMAX 64                  /* a kept sprite is shown up to 64 x 64 (2x up to 128); a bigger one is left out */
 typedef struct { int item, kw, kh; HBITMAP o1, o2, k1, k2, gy; int thick10, lone, off; unsigned bad; char why[300]; } OvCell;
-static struct { int open, n, gone, big, kmw, kmh, marked, lone_mid; OvCell c[512]; } OV;     /* gy: the GUICy face's one picture per cell (gy_frame.c) */
+static struct { int open, n, gone, big, kmw, kmh, marked, lone_mid; OvCell c[512]; } OV;
+static int OV_NOPICS;     /* H's report and progress line: the set check only, no window pictures made, nothing logged */     /* gy: the GUICy face's one picture per cell (gy_frame.c) */
 
 /* ---------------------------------------------------------------- the set check (review 17): a mark only, never a filter.
    A kept sprite is marked (a gold frame, the reason on hover) when it breaks one of the set's rules:
@@ -59,9 +60,10 @@ static void sc_judge(void) {                   /* after every cell is measured: 
         if (c->thick10 > 10) { c->bad |= SC_THICK; l = strlen(c->why); snprintf(c->why + l, sizeof c->why - l, "%sthe outline is 2 pixels thick in places (%d.%d %% of its black edge)", l ? "; " : "", c->thick10 / 10, c->thick10 % 10); }
         if (2 * c->lone > 3 * OV.lone_mid && c->lone >= OV.lone_mid + 5) { c->bad |= SC_LONE; l = strlen(c->why); snprintf(c->why + l, sizeof c->why - l, "%smany lone pixels: %d %% (the set's middle is %d %%)", l ? "; " : "", c->lone, OV.lone_mid); }
         if (c->off) { c->bad |= SC_PAL; l = strlen(c->why); snprintf(c->why + l, sizeof c->why - l, "%s%d pixel%s in colours none of the set's originals use", l ? "; " : "", c->off, c->off > 1 ? "s" : ""); }
-        if (c->bad) { OV.marked++; vlog(VLOG_INFO, "setcheck", "%03d marked:%s%s%s (%s)", c->item, c->bad & SC_THICK ? " thick" : "", c->bad & SC_LONE ? " lone" : "", c->bad & SC_PAL ? " colours" : "", c->why); }
+        if (c->bad && OV_NOPICS) OV.marked++;
+        else if (c->bad) { OV.marked++; vlog(VLOG_INFO, "setcheck", "%03d marked:%s%s%s (%s)", c->item, c->bad & SC_THICK ? " thick" : "", c->bad & SC_LONE ? " lone" : "", c->bad & SC_PAL ? " colours" : "", c->why); }
     }
-    vlog(VLOG_INFO, "setcheck", "%d kept, %d marked (lone median %d %%)", OV.n, OV.marked, OV.lone_mid);
+    if (!OV_NOPICS) vlog(VLOG_INFO, "setcheck", "%d kept, %d marked (lone median %d %%)", OV.n, OV.marked, OV.lone_mid);
 }
 
 static void ov_free(void) {
@@ -79,25 +81,35 @@ static int ov_kept_path(int k, char *p, int n) {
     while (FindNextFileA(h, &fd));
     FindClose(h); return got;
 }
+static void ov_build(void);
+/* the progress line's count: the set check made again (quietly) only when the kept set may have changed: another set,
+   a keep, an undo or another number kept */
+static int sc_count(int kept) {
+    static long long key = -1; static int n;
+    long long k = (((long long)S.nkeeps * 1000 + S.nundo) * 1000 + kept) * 1024 + S.nlist * 2 + (INBOX_ON != 0);
+    if (OV.open) return OV.marked;
+    if (k != key) { OV_NOPICS = 1; ov_build(); n = OV.marked; ov_free(); OV_NOPICS = 0; key = k; }
+    return n;
+}
 static void ov_build(void) {
     int i; char p[MAX_PATH];
     ov_free(); OV.kmw = OV.kmh = 16; sc_palette();
     for (i = 0; i < S.nlist; i++) {
         int k = S.list[i], w, h, ow, oh; unsigned char *d, *o; OvCell *c;
         if (!S.kept[k]) continue;
-        if (!ov_kept_path(k, p, sizeof p) || !(d = load_rgba(p, &w, &h))) { OV.gone++; vlog(VLOG_INFO, "overview", "%03d is marked kept, but its picture is not there", k); continue; }
+        if (!ov_kept_path(k, p, sizeof p) || !(d = load_rgba(p, &w, &h))) { OV.gone++; if (!OV_NOPICS) vlog(VLOG_INFO, "overview", "%03d is marked kept, but its picture is not there", k); continue; }
         if (w > OV_KMAX || h > OV_KMAX) { OV.big++; stbi_image_free(d); continue; }
         snprintf(p, sizeof p, "%s\\%03d.png", P_SPRITES, k);
         if (!(o = load_rgba(p, &ow, &oh)) || ow != 16 || oh != 16) { if (o) stbi_image_free(o); stbi_image_free(d); OV.gone++; continue; }
         c = &OV.c[OV.n++]; c->item = k; c->kw = w; c->kh = h;
         {   char sc[64]; int j; c->thick10 = sc_thick10(d, w, h); c->lone = score_sprite(d, w, h, o, 16, sc, sizeof sc); c->off = 0;
             for (j = 0; j < w * h; j++) if (d[j * 4 + 3] >= 128 && !sc_pal_has((unsigned)d[j * 4] << 16 | (unsigned)d[j * 4 + 1] << 8 | d[j * 4 + 2])) c->off++; }
-        c->o1 = mkbmp(o, 16, 16, 1, 0); c->o2 = mkbmp(o, 16, 16, 2, 0); c->k1 = mkbmp(d, w, h, 1, 0); c->k2 = mkbmp(d, w, h, 2, 0);
+        if (!OV_NOPICS) { c->o1 = mkbmp(o, 16, 16, 1, 0); c->o2 = mkbmp(o, 16, 16, 2, 0); c->k1 = mkbmp(d, w, h, 1, 0); c->k2 = mkbmp(d, w, h, 2, 0); }
         if (w > OV.kmw) OV.kmw = w; if (h > OV.kmh) OV.kmh = h;
         stbi_image_free(o); stbi_image_free(d);
     }
     sc_judge();
-    vlog(VLOG_INFO, "overview", "%s: %d kept shown, %d without a picture, %d bigger than %d", INBOX_ON ? "the inbox set" : "the game's set", OV.n, OV.gone, OV.big, OV_KMAX);
+    if (!OV_NOPICS) vlog(VLOG_INFO, "overview", "%s: %d kept shown, %d without a picture, %d bigger than %d", INBOX_ON ? "the inbox set" : "the game's set", OV.n, OV.gone, OV.big, OV_KMAX);
 }
 static int ov_is_open(void) { return OV.open; }
 static void ov_open(void) { ov_build(); OV.open = 1; S.blink = 0; }

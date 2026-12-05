@@ -241,6 +241,8 @@ static struct {
        sorted: S, the grid in best-guess order (never saved: every start shows the drawn order). The pins: P, up to 8
        chosen shots of the item kept in a strip (NNN\pins.txt "ROUND MODEL SEED"); bm/grey: its 32 x 32 sprite */
     int x_sort_off, x_pins_off, sorted;
+    /* H (the set report, WORK\report.html) and T (the triage sheet): Extras too (extra_report=0, extra_triage=0 when off) */
+    int x_report_off, x_triage_off;
     struct Pin { int round; char mid[24]; unsigned seed; HBITMAP bm, grey; int file; DWORD chk; } pin[8]; int npin;
 } S;
 /* drawn inside voxup: the built-in engine is in this voxup, the model has its lines, and the engine is chosen (or the
@@ -272,6 +274,8 @@ static void shotpath(int item, const Shot *s, int small, char *o, int n) {
 #include "pick/inbox.c"
 #include "pick/frame.c"
 #include "pick/overview.c"
+#include "pick/report.c"
+#include "pick/triage.c"
 static void remake_pics(void) {
     int i, j, tool = S.bm_tool != NULL;
     if (S.empty) return;
@@ -344,6 +348,8 @@ static void settings(int save) {
         if (S.keep_indexed) buf_str(&b, "keep_indexed=1\r\n");     /* written only when on: pick.ini stays as before A2 otherwise */
         if (S.x_sort_off) buf_str(&b, "extra_sort=0\r\n");         /* Settings > Extras: written only when off */
         if (S.x_pins_off) buf_str(&b, "extra_pins=0\r\n");
+        if (S.x_report_off) buf_str(&b, "extra_report=0\r\n");
+        if (S.x_triage_off) buf_str(&b, "extra_triage=0\r\n");
         if (S.have_wp) { RECT r = S.wp.rcNormalPosition; snprintf(l, sizeof l, "window=%ld,%ld,%ld,%ld,%d\r\n", r.left, r.top, r.right, r.bottom, S.wp.showCmd == SW_SHOWMAXIMIZED); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) { snprintf(l, sizeof l, "n.%s=%d\r\n", S.m[m].id, S.m[m].n); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) if (S.m[m].sdimage == 2) { snprintf(l, sizeof l, "strength.%s=%d\r\n", S.m[m].id, S.m[m].strength); buf_str(&b, l); }
@@ -383,6 +389,8 @@ static void settings(int save) {
     S.keep_indexed = (q = strstr(t, "\nkeep_indexed=")) && atoi(q + 14) == 1;
     S.x_sort_off = (q = strstr(t, "\nextra_sort=")) && atoi(q + 12) == 0;
     S.x_pins_off = (q = strstr(t, "\nextra_pins=")) && atoi(q + 12) == 0;
+    S.x_report_off = (q = strstr(t, "\nextra_report=")) && atoi(q + 14) == 0;
+    S.x_triage_off = (q = strstr(t, "\nextra_triage=")) && atoi(q + 14) == 0;
     if ((q = strstr(t, "\nwindow="))) { long a, b2, c, d; int mx = 0;
         if (sscanf(q + 8, "%ld,%ld,%ld,%ld,%d", &a, &b2, &c, &d, &mx) >= 4 && c - a >= 600 && d - b2 >= 400) {
             memset(&S.wp, 0, sizeof S.wp); S.wp.length = sizeof S.wp; S.wp.rcNormalPosition.left = a; S.wp.rcNormalPosition.top = b2;
@@ -858,6 +866,7 @@ int main(int argc, char **argv) {
     /* the self-test keeps to a folder of its own: its rounds and keeps never show in the real window */
     snprintf(WORK, sizeof WORK, argc > 1 && !strcmp(argv[1], "--selftest") ? "%s\\out\\pick-selftest" : "%s\\out\\pick", exe);
     snprintf(MODELS, sizeof MODELS, "%s\\models", exe);
+    SELFTEST_RUN = argc > 1 && !strcmp(argv[1], "--selftest");      /* H never opens the browser in a self-test */
     if (argc == 1 || !strcmp(argv[1], "--selftest")) ini_first();     /* the window's first start: voxup.ini made */
     read_ini(exe, argc > 1 && !strcmp(argv[1], "--selftest"));
     if (!P_SHARED[0]) snprintf(P_SHARED, MAX_PATH, "%s\\model-files", exe);      /* Get's folder: beside the exe unless set */

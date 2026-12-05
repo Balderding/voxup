@@ -34,6 +34,14 @@ static void step_item(int dir) {        /* the next / earlier item the filter le
     for (i = 0; i < S.nlist; i++) { p = (p + dir + S.nlist) % S.nlist; if (item_fits(S.list[p])) { choose(p); return; } }
     status("No item fits \"%s\".", S.find);
 }
+/* H's progress line (Settings > Extras): "kept K of N, Q queued, M marked by the set check"; the set check's count is
+   made again only when the kept set changed (sc_count, pick/overview.c) */
+static int sc_count(int kept);
+static void progress_text(char *o, size_t n) {
+    int i, k = 0;
+    for (i = 0; i < S.nlist; i++) k += S.kept[S.list[i]] != 0;
+    snprintf(o, n, "kept %d of %d, %d queued, %d marked by the set check", k, S.nlist, S.nq, sc_count(k));
+}
 static void first_fit(void) { int i; for (i = 0; i < S.nlist; i++) if (item_fits(S.list[i])) { if (i != S.pos) choose(i); return; } status("No item fits \"%s\".", S.find); }
 
 /* ---------------------------------------------------------------- the queue: a round drawn for each item in turn
@@ -156,9 +164,10 @@ static void uncull(void) {
    (the mean distance of each pixel from the original's nearest colour), lone (pixels of a colour no neighbour has) */
 /* ref: the shape to match (the original 16 x 16, or the upright picture 32 x 32 for a drawing made from it) */
 /* the three numbers: fit %, col (0 when the colours are the original's own), lone per 100 pixels */
-static void score_parts(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, int *fit_o, int *col_o, int *lp_o) {
+/* pal16: the 16 x 16 original whose colours are the palette (S.orig for the shown item; T's sheet gives each row's own) */
+static void score_parts_pal(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, const unsigned char *pal16, int *fit_o, int *col_o, int *lp_o) {
     int x, y, both = 0, any = 0, lone = 0, cnt = 0, i, np = 0; double cerr = 0; unsigned char pal[256][3];
-    for (i = 0; i < 256; i++) if (S.orig[i * 4 + 3] >= 128 && np < 256) { pal[np][0] = S.orig[i * 4]; pal[np][1] = S.orig[i * 4 + 1]; pal[np][2] = S.orig[i * 4 + 2]; np++; }
+    for (i = 0; i < 256; i++) if (pal16[i * 4 + 3] >= 128 && np < 256) { pal[np][0] = pal16[i * 4]; pal[np][1] = pal16[i * 4 + 1]; pal[np][2] = pal16[i * 4 + 2]; np++; }
     for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
         const unsigned char *q = spr + ((size_t)y * W + x) * 4; int a = q[3] >= 128, b = ref[((y * rs / H) * rs + x * rs / W) * 4 + 3] >= 128;
         both += a && b; any += a || b;
@@ -171,6 +180,8 @@ static void score_parts(const unsigned char *spr, int W, int H, const unsigned c
     }
     *col_o = cnt ? (int)(cerr / cnt + 0.5) : 0; *lp_o = cnt ? (lone * 100 + cnt / 2) / cnt : 0; *fit_o = any ? both * 100 / any : 0;
 }
+static void score_parts(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, int *fit_o, int *col_o, int *lp_o) {
+    score_parts_pal(spr, W, H, ref, rs, S.orig, fit_o, col_o, lp_o); }
 static int score_sprite(const unsigned char *spr, int W, int H, const unsigned char *ref, int rs, char *o, int n) {
     int fit, col, lp;
     score_parts(spr, W, H, ref, rs, &fit, &col, &lp);
@@ -425,6 +436,21 @@ static int k_kept(int vk) {
 /* review 15: B held swaps the chosen sprite and the original (both faces); the window procedure's WM_KEYUP (or a lost
    focus) ends it */
 static int k_blink(int vk) { (void)vk; S.blink = 1; GYF_WAKE = 1; return 1; }
+/* H: the set report, WORK\report.html (pick/report.c), opened in the browser; T: the triage sheet (pick/triage.c) */
+static void report_write(void);
+static int tr_is_open(void); static void tr_open(void); static void tr_close(void); static int tr_key(int vk, int mods);
+static int k_report(int vk) {
+    (void)vk;
+    if (S.x_report_off) { status("The set report is off in Settings > Extras."); return 1; }
+    report_write(); return 1;
+}
+static int k_triage(int vk) {
+    (void)vk;
+    if (S.x_triage_off) { status("The triage sheet is off in Settings > Extras."); return 1; }
+    if (FACE) { status("The triage sheet (T) works in the Nuklear face for now: start voxup without --face guicy to use it."); return 1; }
+    if (tr_is_open()) tr_close(); else tr_open();
+    return 1;
+}
 static int k_preset(int vk) {
     int p = vk - VK_F1;
     if (p < 0 || p >= S.np || S.phid[p]) return 0;   /* no such preset: the key is not taken */
@@ -470,6 +496,8 @@ static const KeyDef KEYS[] = {
     { 'B', 0, 0, "hold B", "the chosen one and the original swap", k_blink },
     { 'S', 0, 0, "S", "sort by best guess / drawn order", k_sort },
     { 'P', 0, 0, "P", "pin / unpin the chosen one", k_pin },
+    { 'H', 0, 0, "H", "the set report (report.html)", k_report },
+    { 'T', 0, 0, "T", "the triage sheet (Esc closes it)", k_triage },
     { VK_F1, 0, 0, "F1", "presets", k_preset }, { VK_F2, 0, 0, "F2", "presets", k_preset }, { VK_F3, 0, 0, "F3", "presets", k_preset },
     { VK_F4, 0, 0, "F4", "presets", k_preset }, { VK_F5, 0, 0, "F5", "presets", k_preset }, { VK_F6, 0, 0, "F6", "presets", k_preset },
     { VK_F7, 0, 0, "F7", "presets", k_preset }, { VK_F8, 0, 0, "F8", "presets", k_preset }, { VK_F9, 0, 0, "F9", "presets", k_preset },
@@ -485,6 +513,7 @@ static int key_mods(void) { return (GetKeyState(VK_CONTROL) < 0 ? KM_CTRL : 0) |
 /* every key the window takes comes here (pick.c's window procedure): a table entry, or the key is not taken */
 static int hotkey(int vk) {
     const KeyDef *d = key_find(vk, key_mods(), S.typing);
+    if (tr_is_open()) return tr_key(vk, key_mods());     /* the triage sheet takes every key while it is open (T) */
     if (ov_is_open() && d && d->fn != k_esc && d->fn != k_kept) return 1;    /* the kept-set page is read-only: only Esc and V act */
     return d && d->fn(vk);
 }
