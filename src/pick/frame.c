@@ -43,6 +43,30 @@ static void keep_rows(struct nk_context *ctx, int busy, int pad) {
     s_check(ctx, "After Keep: the next new item", &S.auto_next); if (pad) nk_layout_row_dynamic(ctx, 20, 1);
     { int was = S.keep_indexed; s_check(ctx, "Keep writes an indexed PNG (8-bit, a palette)", &S.keep_indexed); if (was != S.keep_indexed) settings(1); if (pad) nk_layout_row_dynamic(ctx, 20, 1); }
 }
+/* P's pins (Settings > Extras): the item's pinned shots at the game's size, a click chooses one again (its round
+   shown), a right-click takes one off. A pin whose drawing was thrown out or whose file is gone: grey, "gone" */
+static void pins_strip(struct nk_context *ctx) {
+    int i, per = (S.inr + 4) / 42, at = pin_of_sel(), click = -1, drop = -1; const struct nk_user_font *f = ctx->style.font;
+    if (per < 1) per = 1; if (per > 8) per = 8;
+    nk_layout_row_dynamic(ctx, 18, 1); nk_label_colored(ctx, "Pins (P): click one to choose it again", NK_TEXT_LEFT, GOLD);
+    for (i = 0; i < S.npin; i++) {
+        struct nk_rect b; enum nk_widget_layout_states ws; struct nk_command_buffer *cv; struct Pin *p = &S.pin[i]; int gone = pin_gone(p);
+        if (i % per == 0) nk_layout_row_static(ctx, 38, 38, per);
+        ws = nk_widget(&b, ctx); if (ws == NK_WIDGET_INVALID) continue;
+        cv = nk_window_get_canvas(ctx);
+        nk_fill_rect(cv, nk_rect(b.x, b.y, 38, 38), 0, nk_rgb(36, 38, 44));
+        if (gone ? p->grey : p->bm) { struct nk_image im = nkimg(gone ? p->grey : p->bm, 32, 32); nk_draw_image(cv, nk_rect(b.x + 3, b.y + 3, 32, 32), &im, nk_rgb(255, 255, 255)); }
+        if (gone) { nk_fill_rect(cv, nk_rect(b.x + 1, b.y + 22, 36, 15), 0, nk_rgb(36, 38, 44)); nk_draw_text(cv, nk_rect(b.x + 3, b.y + 21, 34, 16), "gone", 4, f, nk_rgb(36, 38, 44), DIM); }
+        if (i == at) nk_stroke_rect(cv, nk_rect(b.x, b.y, 38, 38), 0, 2, BLUE2);
+        if (nk_input_is_mouse_hovering_rect(&ctx->input, b)) { char tt[160];
+            snprintf(tt, sizeof tt, gone ? "Gone: round %d, %s seed %u (thrown out or its file deleted). Right-click: take it off." : "Round %d, %s seed %u. Click: choose it again. Right-click (or P on it): take it off.", p->round + 1, p->mid, p->seed);
+            nk_ext_tooltip(ctx, tt); }
+        if (ws == NK_WIDGET_VALID && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, b, nk_true)) click = i;
+        if (ws == NK_WIDGET_VALID && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_RIGHT, b, nk_true)) drop = i;
+    }
+    if (drop >= 0) { pin_drop(drop); status("Pin %d taken off (%d pinned).", drop + 1, S.npin); }
+    else if (click >= 0) pin_choose(click);
+}
 static int gui_frame(struct nk_context *ctx, int W, int H) {
     char lab[700]; int i, busy = S.busy != 0, gw;
     nk_ext_frame(GetTickCount());
@@ -409,12 +433,18 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                 nk_ext_wrap_label(ctx, kl, DIM, S.ing);
             }
         }
+        {   int ord[MAXSHOT], rank[MAXSHOT], sorted = S.sorted && !S.x_sort_off && R;     /* S: the cells in best-guess order */
+        if (R) shown_order(ord, rank);
+        if (sorted) { struct nk_rect lb; nk_layout_row_dynamic(ctx, 18, 1); lb = nk_widget_bounds(ctx);
+            nk_label_colored(ctx, S.ing >= 420 ? "sorted by guess (S): the best guess first, S again: drawn order" : "sorted by guess (S)", NK_TEXT_LEFT, BLUET);
+            if (nk_input_is_mouse_hovering_rect(&ctx->input, lb)) nk_ext_tooltip(ctx, "The number in a picture's corner: its place by the guess. The guess comes from Compare's numbers (shape fit, colour distance, lone pixels); it is only a guess. S again: the drawn order."); }
         for (r = 0; R && r * S.per < R->n; r++) {
             nk_layout_row_static(ctx, 128 + 36, 128, S.per);
             for (c = 0; c < S.per; c++) {
                 struct nk_rect b; enum nk_widget_layout_states ws; struct nk_command_buffer *cv; Shot *s; int k = r * S.per + c;
                 const struct nk_user_font *f = ctx->style.font; char t[64];
                 if (k >= R->n) { nk_spacing(ctx, 1); continue; }
+                k = ord[k];     /* the shot this cell shows (the drawn order without S) */
                 s = &R->s[k];
                 ws = nk_widget(&b, ctx);
                 if (ws == NK_WIDGET_INVALID) continue;
@@ -459,12 +489,18 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
                     nk_draw_text(cv, nk_rect(b.x, b.y + 147, 128, 17), t, (int)strlen(t), f, nk_rgb(45, 45, 45), DIM);
                     if (nk_input_is_mouse_hovering_rect(&ctx->input, nk_rect(b.x, b.y + 128, 128, 36))) { char tt[96]; snprintf(tt, sizeof tt, "%s, seed %u", S.m[s->model].name, s->seed); nk_ext_tooltip(ctx, tt); }
                 }
+                if (sorted && rank[k]) {     /* its place by the guess, in the top left corner */
+                    char rk[8]; snprintf(rk, sizeof rk, "%d", rank[k]);
+                    nk_fill_rect(cv, nk_rect(b.x + 1, b.y + 1, 24, 18), 0, nk_rgb(30, 32, 38));
+                    nk_draw_text(cv, nk_rect(b.x + 4, b.y + 1, 20, 18), rk, (int)strlen(rk), f, nk_rgb(30, 32, 38), BLUET);
+                }
                 if (S.sel == k) nk_stroke_rect(cv, nk_rect(b.x - 3, b.y - 3, 134, 134), 0, 3, BLUE2);
                 if (ws == NK_WIDGET_VALID && s->st == ST_DONE && !s->hid && nk_input_mouse_clicked(&ctx->input, NK_BUTTON_LEFT, b)) { S.sel = k; if (S.tab == 1) S.tab = 0; }
                 if (ws == NK_WIDGET_VALID && s->st == ST_DONE && !s->hid && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_DOUBLE, b, nk_true)) dbl = k;
                 if (ws == NK_WIDGET_VALID && !s->hid && nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_RIGHT, b, nk_true)) rclick = k;
                 if (s->st == ST_FAIL && nk_input_is_mouse_hovering_rect(&ctx->input, b)) nk_ext_tooltip(ctx, s->err);
             }
+        }
         }
         nk_group_end(ctx);
         if (rclick >= 0) redraw_one(rclick);
@@ -485,6 +521,7 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         if (S.tab == 1) settings_panel(ctx);
         else if (S.tab == 2) compare_panel(ctx, s);
         else {
+        if (S.npin && !S.x_pins_off) pins_strip(ctx);     /* P: the pinned shots, one click each */
         nk_layout_row_dynamic(ctx, 20, 1);
         if (s && s->st == ST_DONE) {
             nk_layout_row_dynamic(ctx, 40, 1);      /* first, so it is in sight at any window size */

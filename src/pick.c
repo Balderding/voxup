@@ -162,7 +162,8 @@ enum { FROM_TOOL, FROM_UP, FROM_ORIG };
 typedef struct { int model; unsigned seed; int src; volatile int st; unsigned char *res; int rw, rh; volatile LONG gen; HBITMAP bm; LONG bmgen;
                  unsigned char *drw; int dw, dh; char err[200];
                  int hid;             /* hid: thrown out with N (no new one drawn): an empty cell until Ctrl+Z or the item is loaded again */
-                 double gcx, gcy; int gstars; } Shot;   /* its sprite's grid snap (ShrinkCtx's grid_*), with res */
+                 double gcx, gcy; int gstars;   /* its sprite's grid snap (ShrinkCtx's grid_*), with res */
+                 unsigned rver, gver; int guess; } Shot;   /* rver: res made again (set_res); guess: S's score of res, made at gver */
 #define MAXSHOT 40
 typedef struct { int n; Shot s[MAXSHOT]; } Round;
 #define MAXR 200
@@ -236,6 +237,11 @@ static struct {
     float ui;                                   /* the window's scale: its monitor's DPI / 96 (B9) */
     unsigned folds; int keys_open; int fold[2];   /* ...; a side panel folded to a strip (0 left, 1 right; pick.ini fold=) */              /* Settings sections folded (bit per section); the key list shown */
     unsigned prob_gone[32]; int nprob_gone; float prob_gap; struct nk_rect prob_rect;   /* Problem texts clicked away (not shown again); the room it kept */
+    /* Settings > Extras (2026-12-04): each one off in pick.ini (extra_sort=0, extra_pins=0, written only when off).
+       sorted: S, the grid in best-guess order (never saved: every start shows the drawn order). The pins: P, up to 8
+       chosen shots of the item kept in a strip (NNN\pins.txt "ROUND MODEL SEED"); bm/grey: its 32 x 32 sprite */
+    int x_sort_off, x_pins_off, sorted;
+    struct Pin { int round; char mid[24]; unsigned seed; HBITMAP bm, grey; int file; DWORD chk; } pin[8]; int npin;
 } S;
 /* drawn inside voxup: the built-in engine is in this voxup, the model has its lines, and the engine is chosen (or the
    model has no ComfyUI graph) */
@@ -336,6 +342,8 @@ static void settings(int save) {
         for (i = 0; SHRINK_KEYS[i]; i++) { int v; shrink_get(g, SHRINK_KEYS[i], &v); snprintf(l, sizeof l, "shrink.%s=%d\r\n", SHRINK_KEYS[i], v); buf_str(&b, l); }
         snprintf(l, sizeof l, "auto_next=%d\r\ntab=%d\r\nshow_get=%d\r\nflags=%d\r\n", S.auto_next, S.tab, S.show_get, S.show_flags); buf_str(&b, l);
         if (S.keep_indexed) buf_str(&b, "keep_indexed=1\r\n");     /* written only when on: pick.ini stays as before A2 otherwise */
+        if (S.x_sort_off) buf_str(&b, "extra_sort=0\r\n");         /* Settings > Extras: written only when off */
+        if (S.x_pins_off) buf_str(&b, "extra_pins=0\r\n");
         if (S.have_wp) { RECT r = S.wp.rcNormalPosition; snprintf(l, sizeof l, "window=%ld,%ld,%ld,%ld,%d\r\n", r.left, r.top, r.right, r.bottom, S.wp.showCmd == SW_SHOWMAXIMIZED); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) { snprintf(l, sizeof l, "n.%s=%d\r\n", S.m[m].id, S.m[m].n); buf_str(&b, l); }
         for (m = 0; m < S.nm; m++) if (S.m[m].sdimage == 2) { snprintf(l, sizeof l, "strength.%s=%d\r\n", S.m[m].id, S.m[m].strength); buf_str(&b, l); }
@@ -373,6 +381,8 @@ static void settings(int save) {
     if ((q = strstr(t, "\nshow_get="))) S.show_get = atoi(q + 10) == 1;
     if ((q = strstr(t, "\nflags="))) S.show_flags = atoi(q + 7) == 1;
     S.keep_indexed = (q = strstr(t, "\nkeep_indexed=")) && atoi(q + 14) == 1;
+    S.x_sort_off = (q = strstr(t, "\nextra_sort=")) && atoi(q + 12) == 0;
+    S.x_pins_off = (q = strstr(t, "\nextra_pins=")) && atoi(q + 12) == 0;
     if ((q = strstr(t, "\nwindow="))) { long a, b2, c, d; int mx = 0;
         if (sscanf(q + 8, "%ld,%ld,%ld,%ld,%d", &a, &b2, &c, &d, &mx) >= 4 && c - a >= 600 && d - b2 >= 400) {
             memset(&S.wp, 0, sizeof S.wp); S.wp.length = sizeof S.wp; S.wp.rcNormalPosition.left = a; S.wp.rcNormalPosition.top = b2;
@@ -508,7 +518,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_busy_redraw = 0, test_upload = 0, test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0, test_kpick[8], ntest_kpick = 0, kpi = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0, test_kpick[8], ntest_kpick = 0, kpi = 0, test_pin = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -539,6 +549,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--keep-pick") && i + 1 < argc && ntest_kpick < 8) test_kpick[ntest_kpick++] = atoi(argv[++i]);   /* may repeat: the picture (1, 2 ...) chosen before the next keep */
             else if (!strcmp(argv[i], "--undo")) test_undo++;        /* may repeat: Ctrl+Z that many times (after the keeps) */     /* and that keep undone again */
             else if (!strcmp(argv[i], "--redraw") && i + 1 < argc) test_redraw = atoi(argv[++i]);   /* that picture thrown out, drawn again */
+            else if (!strcmp(argv[i], "--pin") && i + 1 < argc) test_pin = atoi(argv[++i]);         /* after the keys: pin N (1, 2 ...) clicked */
             else if (!strcmp(argv[i], "--find") && i + 1 < argc) test_find = argv[++i];             /* the Find box, Enter pressed */
             else if (!strcmp(argv[i], "--click") && i + 1 < argc && ntest_clk < 8) { test_clk[ntest_clk][2] = 1; sscanf(argv[++i], "%d,%d,%d", &test_clk[ntest_clk][0], &test_clk[ntest_clk][1], &test_clk[ntest_clk][2]); ntest_clk++; }   /* X,Y[,N]: N 1 a click, 2 a double-click, 3 a right-click */
             else if (!strcmp(argv[i], "--size") && i + 1 < argc) { sscanf(argv[++i], "%dx%d", &W, &H); if (W < WIN_MIN_W) W = WIN_MIN_W; if (H < WIN_MIN_H) H = WIN_MIN_H; }   /* the hidden window's size */
@@ -745,9 +756,11 @@ static int gui(int argc, char **argv) {
                 RECT wr; GetWindowRect(S.wnd, &wr); vlog(VLOG_INFO, "selftest", "moved to a %d DPI monitor", test_dpi_move);
                 SendMessageA(S.wnd, WM_DPICHANGED, MAKEWPARAM(test_dpi_move, test_dpi_move), (LPARAM)&wr); test_dpi_move = 0; frames = 0; continue; }
             if (ntest_keys) { static int kk; PostMessageA(S.wnd, WM_KEYDOWN, (WPARAM)test_keys[kk], 0); vlog(VLOG_INFO, "selftest", "key %d pressed", test_keys[kk]); if (++kk == ntest_keys) ntest_keys = 0; continue; }
+            if (test_pin > 0) { pin_choose(test_pin - 1); test_pin = 0; continue; }
             if (test_redraw >= 0 && S.nr) { redraw_one(test_redraw); test_redraw = -1; continue; }
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
-            if (S.nr && S.sel < 0) { for (i = 0; i < S.r[S.cur].n; i++) if (S.r[S.cur].s[i].st == ST_DONE && !S.r[S.cur].s[i].hid) { S.sel = i; break; } if (S.sel >= 0) continue; }
+            if (S.nr && S.sel < 0) { int ord[MAXSHOT], n = shown_order(ord, NULL);      /* the first one shown (S: in best-guess order) */
+                for (i = 0; i < n; i++) if (S.r[S.cur].s[ord[i]].st == ST_DONE && !S.r[S.cur].s[ord[i]].hid) { S.sel = ord[i]; break; } if (S.sel >= 0) continue; }
             if (test_keep && S.sel >= 0 && S.nr && kpi < ntest_kpick) {     /* --keep-pick: another picture chosen for this keep */
                 int q = test_kpick[kpi++] - 1;
                 if (q >= 0 && q < S.r[S.cur].n) S.sel = q; else vlog(VLOG_ERR, "selftest", "--keep-pick: no picture %d", q + 1); }
@@ -766,6 +779,7 @@ static int gui(int argc, char **argv) {
             if (frames > 6) { char dsc[4096]; size_t dl; unwrap(S.descbuf, dsc, sizeof dsc); dl = strlen(dsc);
                 vlog(VLOG_INFO, "selftest", "text boxes: Find \"%s\", What it is \"%.40s ... %s\"", S.find, dsc, dl > 40 ? dsc + dl - 40 : "");
                 vlog(VLOG_INFO, "selftest", "round line: %s", ROUND_HEAD);
+                if (S.npin) { char pl[600]; pins_line(pl, sizeof pl); vlog(VLOG_INFO, "selftest", "pins: %s", pl); }
                 if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui));
                 vlog(VLOG_INFO, "selftest", "wrote %s (%s%d x %d, panels %d | grid %d columns | %d%s%s)", shot, FACE ? "GUICy face, " : "", W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
         }

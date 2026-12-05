@@ -21,6 +21,7 @@ static int contrast_report(struct nk_context *ctx) {
     PAIR("BLUET / window", BLUET, win); PAIR("BLUET / cell", BLUET, cell); PAIR("GOLD / cell", GOLD, cell);
     PAIR("white / main button", nk_rgb(255, 255, 255), BLUE); PAIR("white / main button hovered", nk_rgb(255, 255, 255), BLUEH);
     PAIR("light grey / window", nk_rgb(215, 215, 220), win);
+    PAIR("BLUET / guess rank (S)", BLUET, nk_rgb(30, 32, 38)); PAIR("DIM / gone pin (P)", DIM, nk_rgb(36, 38, 44));
     for (i = 0; i < 6; i++) PAIR("a model's colour / window", MODEL_COL[i], win);
 #undef PAIR
     for (i = 0; i < n; i++) { double c = contrast(P[i].fg, P[i].bg); low += c < 4.5;
@@ -91,6 +92,22 @@ static void s_check(struct nk_context *ctx, const char *label, int *v) {     /* 
     b = nk_combo(ctx, OO, 2, b, 22, nk_vec2(80, 64)); *v = b;
 }
 static void s_note(struct nk_context *ctx, const char *t) { nk_ext_wrap_label(ctx, t, DIM, S.inr); }
+static void settings(int save);
+/* Settings > Extras: each new helper on or off (on at first; pick.ini says only the ones turned off). Off, its key only
+   says so on the status line */
+static void extras_set(int sort_on, int pins_on) {
+    if (sort_on == !S.x_sort_off && pins_on == !S.x_pins_off) return;
+    S.x_sort_off = !sort_on; S.x_pins_off = !pins_on;
+    if (S.x_sort_off) S.sorted = 0;
+    settings(1);
+}
+static void extras_rows(struct nk_context *ctx) {
+    int so = !S.x_sort_off, po = !S.x_pins_off;
+    s_check(ctx, "Best-guess order (S)", &so);
+    s_check(ctx, "Pins (P)", &po);
+    extras_set(so, po);
+    s_note(ctx, "S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item).");
+}
 static void settings_panel(struct nk_context *ctx) {
     static const char *const SIZE[] = { "16 x 16", "32 x 32", "Any size (type it)" }, *const FIT[] = { "The original's box", "The whole sprite", "Stretched to fill" };
     static const char *const SMOOTH[] = { "None", "Median 3 x 3", "Bilateral (keeps edges)" };
@@ -210,6 +227,7 @@ static void settings_panel(struct nk_context *ctx) {
         s_check(ctx, "Specks on the edge go (6 of 8 around empty)", &o->edgestray);
         s_note(ctx, "Helps drawings with loose specks at their edge; it can trim thin tips too.");
     }
+    if (s_section(ctx, "Extras", 9)) extras_rows(ctx);
     nk_layout_row_dynamic(ctx, 8, 1); nk_spacing(ctx, 1);
     nk_layout_row_dynamic(ctx, 28, 2);
     if (button(ctx, "Back to Lanczos", 0, 1)) shrink_defaults(o);

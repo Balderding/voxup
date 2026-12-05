@@ -146,6 +146,13 @@ static void gyf_settings(void) {
         gyf_scheck("Specks on the edge go (6 of 8 around empty)", &o->edgestray);
         gyf_note("Helps drawings with loose specks at their edge; it can trim thin tips too.");
     }
+    if (gyf_section("Extras", 9)) {      /* the same switches as the Nuklear face's (extras_set, pick/settings_ui.c) */
+        int so = !S.x_sort_off, po = !S.x_pins_off;
+        gyf_scheck("Best-guess order (S)", &so);
+        gyf_scheck("Pins (P)", &po);
+        extras_set(so, po);
+        gyf_note("S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item). Both work in the Nuklear face for now.");
+    }
     gy_row(2, (float[]){ 0, 0 });
     if (gyf_btn("Back to Lanczos", 0, 1)) shrink_defaults(o);
     if (gyf_btn("The start settings", 0, 1)) start_set(o);
