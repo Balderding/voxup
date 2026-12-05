@@ -619,6 +619,22 @@ def t_keep_twice():
            "pictures %s, kept.txt \"%s\", replay: %s" % ("ok" if ok_pics else "WRONG", first[:60], rp.stdout.strip()[:80]))
 
 
+def t_typed_kept():
+    """words typed in "What it is" and not drawn with: kept when the window shuts (both faces) and on PgDn (another
+    item), and shown again when the item is loaded next time"""
+    res = []
+    for name, word, extra in (("typed_exit", "XYZZY", ["--click", "160,480"]), ("typed_pgdn", "QWERT", ["--click", "160,480", "--key", "27", "--key", "34"]),
+                              ("typed_gy", "GYTXT", ["--face", "guicy", "--click", "160,490"])):
+        T = folder(name)
+        log = run(T, ["4"] + extra[:2] + ["--type", " " + word] + extra[2:])
+        p = os.path.join(T, "pick-selftest", "004", "desc-upright.txt")
+        saved = os.path.exists(p) and open(p, encoding="utf-8").read().endswith(" " + word)
+        again = run(T, ["4"])
+        shown = [l for l in again.splitlines() if "[selftest] text boxes:" in l]
+        res.append(saved and bool(shown) and shown[0].rstrip().endswith(word + '"') and " ERR " not in log + again)
+    report("typed description kept on close (Nuklear, GUICy) and on PgDn", all(res), "close %s, PgDn %s, GUICy close %s" % tuple(res))
+
+
 def t_gyface():
     """the window's second face (GUICy): chosen by --face guicy or voxup.ini face = guicy, never without one of them;
     its shot is GUICy's own picture; a click on the second picture, then Keep, keeps that picture; its text colours"""
@@ -650,7 +666,7 @@ def t_gyface():
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits,
           "gyface": t_gyface,
-          "replay": t_replay, "keep_twice": t_keep_twice}
+          "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept}
 
 
 def main():

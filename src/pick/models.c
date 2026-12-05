@@ -352,6 +352,9 @@ static const char *tilt_word(const char *t) {
     size_t i; for (i = 0; i < sizeof W / sizeof W[0]; i++) if (strstr(t, W[i])) return W[i];
     return NULL;
 }
+/* the description box as it was loaded, and the file it belongs to: save_typed writes the box there when it was changed
+   (the set or the item may have changed since, so never "the current item's file") */
+static char DESC_WAS[4096], DESC_FILE[MAX_PATH];
 static void load_desc_text(int item) {
     char p[MAX_PATH], *t;
     desc_path(item, S.from, p, sizeof p);
@@ -366,6 +369,7 @@ static void load_desc_text(int item) {
     if (t) { wrap(t, S.descbuf, sizeof S.descbuf, 34); free(t); }
     else if (S.desc[item]) wrap(S.desc[item], S.descbuf, sizeof S.descbuf, 34);
     else S.descbuf[0] = 0;
+    snprintf(DESC_WAS, sizeof DESC_WAS, "%s", S.descbuf); desc_path(item, S.from, DESC_FILE, sizeof DESC_FILE);
 }
 static const char *FROM_NAMES[] = { "tool", "upright", "original" };
 /* the start settings a new folder begins with (the user's pick, 2026-12-01; plan A2: Grid snap + clean-up keeps half

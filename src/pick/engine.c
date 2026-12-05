@@ -201,16 +201,40 @@ again:
 }
 static unsigned rnd(void) { unsigned v = 0; rand_s(&v); return (v & 0x7fffffff) | 1; }
 static unsigned test_seeds[64]; static int ntest_seeds, test_seed_i;      /* self-test --seeds: these first, in order */
+/* each model's prompt file: written once it differs from the standard one, and only when it differs from the file */
+static void save_prompts(void) {
+    char p[MAX_PATH], d[4096]; int m;
+    for (m = 0; m < S.nm; m++) {
+        char std[4096], w[4096], *f; const char *st = std_prompt(S.m[m].edit);
+        snprintf(p, sizeof p, "%s\\%s-prompt.txt", WORK, S.m[m].id);
+        wrap(st, w, sizeof w, 34); unwrap(w, std, sizeof std); unwrap(S.m[m].prompt, d, sizeof d);
+        f = read_all(p, NULL);
+        if (f ? strcmp(f, d) != 0 : strcmp(d, std) != 0) write_all(p, d, strlen(d));
+        free(f);
+    }
+}
 static void save_text(int item) {
     char p[MAX_PATH], d[4096];
     itemdir(item, p, sizeof p); mkdirs(p); desc_path(item, S.from, p, sizeof p);
     unwrap(S.descbuf, d, sizeof d); write_all(p, d, strlen(d));
-    { int m; for (m = 0; m < S.nm; m++) {         /* a model's prompt file: written once it differs from the standard one */
-        char std[4096], w[4096]; const char *st = std_prompt(S.m[m].edit);
-        snprintf(p, sizeof p, "%s\\%s-prompt.txt", WORK, S.m[m].id);
-        wrap(st, w, sizeof w, 34); unwrap(w, std, sizeof std); unwrap(S.m[m].prompt, d, sizeof d);
-        if (exists(p) || strcmp(d, std)) write_all(p, d, strlen(d));
-    } }
+    snprintf(DESC_WAS, sizeof DESC_WAS, "%s", S.descbuf); snprintf(DESC_FILE, sizeof DESC_FILE, "%s", p);
+    save_prompts();
+}
+/* what was typed and not drawn with yet: saved when another item is chosen (PgUp/PgDn, the list, a set switch) and when
+   the window shuts. Before, only a round's start saved it, so the typed words were lost. The description goes to the
+   file it was loaded from, and only when it was changed and is not empty (as set_from does) */
+static void save_typed(void) {
+    char d[4096], dir[MAX_PATH], *e;
+    if (S.empty || !S.nlist) return;
+    if (DESC_FILE[0] && strcmp(S.descbuf, DESC_WAS)) {
+        unwrap(S.descbuf, d, sizeof d);
+        if (d[0]) {
+            snprintf(dir, sizeof dir, "%s", DESC_FILE); if ((e = strrchr(dir, '\\'))) { *e = 0; mkdirs(dir); }
+            if (write_all(DESC_FILE, d, strlen(d))) vlog(VLOG_INFO, "pick", "the typed description saved to %s", DESC_FILE);
+            snprintf(DESC_WAS, sizeof DESC_WAS, "%s", S.descbuf);
+        }
+    }
+    save_prompts();
 }
 static int round_size(void) { int m, t = 0; for (m = 0; m < S.nm; m++) if (S.m[m].ready) t += S.m[m].n; return t; }
 /* NNN\round-R.txt: what a round was drawn with (review A4): the description, the picture it drew from, each model's

@@ -750,6 +750,7 @@ static int gui(int argc, char **argv) {
         }
     }
     settings(1);      /* first: saved even when the end below is cut short (review 4, P3-3) */
+    save_typed();     /* the description and prompts typed and not drawn with yet (both faces) */
     if (S.busy) { InterlockedExchange(&S.stop, 1); for (i = 0; i < 100 && S.busy && !SD_LOADING; i++) Sleep(100); }   /* a model loading cannot stop: no wait */
     stop_reshape();
     if (S.dl_busy) { InterlockedExchange(&S.dl_stop, 1); for (i = 0; i < 300 && S.dl_busy; i++) Sleep(100); }   /* its .part stays: Get goes on */
