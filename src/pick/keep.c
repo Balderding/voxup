@@ -82,10 +82,16 @@ static void keep(void) {
     }
     strftime(stamp, sizeof stamp, "%Y-%m-%d_%H%M%S", tm);
     {   /* two keeps in the same second get their own backup folders (else the second's backup overwrites the first's
-           and undoing both cannot put the picture from before back; B5) */
+           and undoing both cannot put the picture from before back; B5). The folder on disk decides, so a keep of an
+           earlier start in the same second (or its -undone folder) is never written over either */
         static char prev[32]; static int dup; char base[32]; snprintf(base, sizeof base, "%s", stamp);
         if (!strcmp(base, prev)) snprintf(stamp + strlen(stamp), sizeof stamp - strlen(stamp), "-%d", ++dup); else dup = 0;
         snprintf(prev, sizeof prev, "%s", base);
+        for (;;) {
+            snprintf(bk, sizeof bk, "%s\\backup\\%s", WORK, stamp); if (exists(bk)) { snprintf(stamp, sizeof stamp, "%s-%d", base, ++dup); continue; }
+            snprintf(bk, sizeof bk, "%s\\backup\\%s-undone", WORK, stamp); if (exists(bk)) { snprintf(stamp, sizeof stamp, "%s-%d", base, ++dup); continue; }
+            break;
+        }
     }
     if (!s->res) return;
     EnterCriticalSection(&S.cs); rw = s->rw; rh = s->rh; px = xmalloc((size_t)rw * rh * 4); memcpy(px, s->res, (size_t)rw * rh * 4); LeaveCriticalSection(&S.cs);
@@ -131,6 +137,12 @@ static void keep(void) {
     snprintf(line, sizeof line, "%s  %03d %s  %s seed %u  round %d  %dx%d  shrink: %s  | %s", stamp, S.item, S.name[S.item], S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, d);
     snprintf(dst, sizeof dst, "%s\\keep.txt", WORK); append_line(dst, line);
     itemdir(S.item, dst, sizeof dst); strcat(dst, "\\kept.txt");
+    /* the kept.txt from before (an earlier keep's line and recipe) goes to backup\STAMP\NNN-kept.txt: undo puts it back,
+       so after Ctrl+Z kept.txt names the picture that is back in the game folders. The folder is always made, so the
+       next keep's stamp sees it is taken */
+    snprintf(bk, sizeof bk, "%s\\backup\\%s", WORK, stamp); mkdirs(bk);
+    snprintf(bk + strlen(bk), sizeof bk - strlen(bk), "\\%03d-kept.txt", S.item);
+    if (exists(dst) && !CopyFileA(dst, bk, FALSE)) vlog(VLOG_WARN, "keep", "could not back up %s to %s: %s (undo cannot put it back)", dst, bk, vlog_errno());
     snprintf(line, sizeof line, "%s seed %u (round %d, %dx%d, %s, %s)\r\n", S.m[s->model].name, s->seed, S.cur + 1, rw, rh, how, stamp);
     {   Buf kb = { 0 }; char gp[MAX_PATH]; snprintf(gp, sizeof gp, "%s\\%03d.png", GAMEDIRS[0], S.item); recipe_file(&rc, gp);
         buf_str(&kb, line); buf_add(&kb, rc.p, rc.n);      /* line 1 as before (the window shows it), then the recipe */
@@ -153,9 +165,8 @@ static char ROUND_HEAD[200];      /* the round line over the pictures as last dr
 /* the last keep taken back: each game folder gets its picture from before (backup\STAMP); where there was none, the
    kept picture is moved to backup\STAMP-undone (nothing is deleted). kept.txt becomes kept-undone.txt */
 static void undo_keep(void) {
-    char dst[MAX_PATH], bk[MAX_PATH], un[MAX_PATH], line[300]; int i, ok = 1, item = S.undo_item, earlier = 0;
+    char dst[MAX_PATH], bk[MAX_PATH], un[MAX_PATH], line[300]; int i, ok = 1, item = S.undo_item;
     if (item < 0) return;
-    for (i = 0; i < S.nundo; i++) earlier |= S.undo[i].kind == 1 && S.undo[i].item == item;   /* an earlier keep of it is still on the stack */
     for (i = 0; i < N_GAME; i++) {
         snprintf(dst, sizeof dst, "%s\\%03d.png", GAMEDIRS[i], item);
         snprintf(un, sizeof un, "%s\\backup\\%s-undone\\%s", WORK, S.undo_stamp, GAMETAG[i]); mkdirs(un);
@@ -166,12 +177,17 @@ static void undo_keep(void) {
             if (!CopyFileA(bk, dst, FALSE)) { vlog(VLOG_ERR, "undo", "could not put %s back: %s", bk, vlog_errno()); ok = 0; }
         } else if (exists(dst) && !MoveFileExA(dst, un, MOVEFILE_REPLACE_EXISTING)) { vlog(VLOG_ERR, "undo", "could not move %s to %s: %s", dst, un, vlog_errno()); ok = 0; }
     }
+    /* kept.txt as it was before this keep (keep() saved it to backup\STAMP\NNN-kept.txt): after two keeps of one item,
+       undoing the second names the first again, as its picture is back. No kept.txt before: none now */
     itemdir(item, dst, sizeof dst); strcat(dst, "\\kept.txt");
     itemdir(item, un, sizeof un); strcat(un, "\\kept-undone.txt");
-    if (!earlier && exists(dst)) MoveFileExA(dst, un, MOVEFILE_REPLACE_EXISTING);
+    if (exists(dst)) MoveFileExA(dst, un, MOVEFILE_REPLACE_EXISTING);
+    snprintf(bk, sizeof bk, "%s\\backup\\%s\\%03d-kept.txt", WORK, S.undo_stamp, item);
+    if (exists(bk) && !CopyFileA(bk, dst, FALSE)) { vlog(VLOG_ERR, "undo", "could not put %s back: %s", bk, vlog_errno()); ok = 0; }
     snprintf(line, sizeof line, "%s  %03d UNDONE (the pictures from before put back; the kept one in backup\\%s-undone)", S.undo_stamp, item, S.undo_stamp);
+    S.kept[item] = (unsigned char)(exists(dst) != 0);
     snprintf(dst, sizeof dst, "%s\\keep.txt", WORK); append_line(dst, line);
-    S.kept[item] = (unsigned char)earlier; if (item == S.item) read_kept(item);
+    if (item == S.item) read_kept(item);
     S.undo_item = -1;
     if (ok) status("%03d: the keep is undone; the picture from before is back in the game folders.", item);
     else status("Undo failed for part of it: %s", vlog_last());

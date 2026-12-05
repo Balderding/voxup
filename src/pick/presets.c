@@ -93,10 +93,12 @@ static int rejected_now(const char *rj, const char *m, unsigned seed) {
 }
 /* an item: its pictures, description, and the rounds made before (rounds.txt: "ROUND MODEL SEED [upright]"; the
    pictures thrown out are in rejected.txt, "MODEL SEED", and not shown) */
+static void save_typed(void);       /* pick/engine.c */
 static void choose(int pos) {
     char p[MAX_PATH], *t; int item, w, h;
     unsigned char *d;
     if (S.busy) return;
+    save_typed();         /* the words typed for the item before (not drawn with yet) are kept */
     if (pos < 0) pos = S.nlist - 1;
     if (pos >= S.nlist) pos = 0;
     stop_reshape();       /* before S.item changes: the reshaper may still be working on this item's rounds */

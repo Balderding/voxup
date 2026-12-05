@@ -526,12 +526,15 @@ def t_keep_not_pushed_off():
 
 
 def t_credits():
-    """Write credits (C): three planted sidecars (CC-BY with author and address, CC0, OGA-BY), each kept, CREDITS.txt
-    written and read; then a keep undone and the file written again: the undone one is gone, nothing twice"""
+    """Write credits (C): four planted sidecars (CC-BY with author and address, CC0, OGA-BY, CC0); the first three kept,
+    CREDITS.txt written and read; then the fourth kept and undone, the file written again: the undone one is gone, nothing
+    twice. (The undone keep is its item's first: undoing a later keep puts the earlier one back, kept.txt too, so that
+    item stays credited.)"""
     T = folder("credits"); sb = os.path.join(T, "sb"); inbox = os.path.join(sb, "inbox"); os.makedirs(inbox)
     side = {"a_ccby": ("Gold Sword", "Ann Artist", "OpenGameArt", "CC-BY 4.0", "https://example.org/gold-sword"),
             "b_cc0": ("Plain Shield", "Ben Builder", "Kenney", "CC0", "https://example.org/shield"),
-            "c_ogaby": ("Blue Potion", "José Painter", "OpenGameArt", "OGA-BY 3.0", "https://example.org/potion")}
+            "c_ogaby": ("Blue Potion", "José Painter", "OpenGameArt", "OGA-BY 3.0", "https://example.org/potion"),
+            "d_cc0": ("Iron Key", "Dee Drawer", "Kenney", "CC0", "https://example.org/key")}
     for i, (name, (title, author, site, lic, url)) in enumerate(side.items()):
         shutil.copy(os.path.join(A.sprites, "%03d.png" % (i + 1)), os.path.join(inbox, name + ".png"))
         with open(os.path.join(inbox, name + ".LICENSE.txt"), "w", encoding="utf-8", newline="") as f:
@@ -543,7 +546,7 @@ def t_credits():
     def read():
         return open(cred, "rb").read() if os.path.exists(cred) else b""
     def ok_text(b):          # plain ASCII, CRLF only, each item once
-        return b and max(b) < 128 and b.count(b"\n") == b.count(b"\r\n") and all(b.count(b"\r\n%03d  " % k) <= 1 for k in range(3))
+        return b and max(b) < 128 and b.count(b"\n") == b.count(b"\r\n") and all(b.count(b"\r\n%03d  " % k) <= 1 for k in range(4))
     def section(b, k):       # 1: needs credit, 0: no credit needed, None: not listed
         t = b.decode("ascii", "replace"); i = t.find("\r\n%03d  " % k); n = t.find("No attribution needed")
         return None if i < 0 else (1 if i < n else 0)
@@ -557,11 +560,11 @@ def t_credits():
     said = all("CREDITS.txt written" in l for l in logs)
     report("credits: three keeps, CREDITS.txt as the sidecars say", bool(ok_text(b3)) and want and places == [1, 0, 1] and said and not any(" ERR " in l for l in logs),
            "sections %s" % places)
-    log4 = run(T, ["2"] + base + ["--keep", "--credits", "--undo", "--credits"])
-    b4 = read(); places4 = [section(b4, k) for k in range(3)]
+    log4 = run(T, ["3"] + base + ["--keep", "--credits", "--undo", "--credits"])
+    b4 = read(); places4 = [section(b4, k) for k in range(4)]
     lines = [l for l in log4.splitlines() if "[credits] wrote" in l]
-    first = len(lines) == 2 and "2 needing credit (000 002), 1 without (001)" in lines[0] and "1 needing credit (000), 1 without (001)" in lines[1]
-    report("credits: an undone keep drops out when written again", bool(ok_text(b4)) and places4 == [1, 0, None] and first and "keep is undone" in log4, "sections %s" % places4)
+    first = len(lines) == 2 and "2 needing credit (000 002), 2 without (001 003)" in lines[0] and "2 needing credit (000 002), 1 without (001)" in lines[1]
+    report("credits: an undone keep drops out when written again", bool(ok_text(b4)) and places4 == [1, 0, 1, None] and first and "keep is undone" in log4, "sections %s" % places4)
     gs = os.path.join(T, "pick-selftest", "selftest-game")
     log5 = run(T, ["4", "--inbox-dir", sb, "--credits"])
     found = [os.path.join(r, f) for r, _, fs in os.walk(T) for f in fs if f == "CREDITS.txt"]
@@ -721,6 +724,74 @@ def t_replay():
     for l in lines2: print("        | " + l)
 
 
+def t_keep_twice():
+    """two keeps of one item (pictures 1 then 2, --keep-pick), then Ctrl+Z: picture 1 is back in the game folders AND
+    kept.txt names it again (it named picture 2 before the fix), so --replay says equal"""
+    from PIL import Image
+    src = seeded("seed_twice"); d4 = os.path.join(src, "pick-selftest", "004")
+    rows = [l.split() for l in open(os.path.join(d4, "rounds.txt"), encoding="utf-8").read().splitlines() if len(l.split()) >= 3]
+    for suf in ("", "-32"):              # picture 2's drawing turned upside down: the two keeps give different sprites
+        f = os.path.join(d4, "%s-s%s%s.png" % (rows[1][1], rows[1][2], suf))
+        Image.open(f).transpose(Image.FLIP_TOP_BOTTOM).save(f)
+    def fresh(name):
+        T = folder(name)
+        shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
+        return T
+    def seeds(log): return [l.split("seed ")[1].split()[0] for l in log.splitlines() if "[selftest] Keep on picture" in l]
+    TA = fresh("twice_a"); la = run(TA, ["4", "--keep-pick", "1", "--keep"])
+    TB = fresh("twice_b"); lb = run(TB, ["4", "--keep-pick", "1", "--keep", "--keep-pick", "2", "--keep", "--undo"])
+    sa, sb = seeds(la), seeds(lb)
+    a_png = os.path.join(TA, "pick-selftest", "selftest-game", "data", "004.png"); b_png = os.path.join(TB, "pick-selftest", "selftest-game", "data", "004.png")
+    undone = [os.path.join(r, "004.png") for r, _, fs in os.walk(os.path.join(TB, "pick-selftest", "backup")) if r.endswith("-undone\\data") and "004.png" in fs]
+    kt = os.path.join(TB, "pick-selftest", "004", "kept.txt"); first = open(kt, encoding="utf-8").read().splitlines()[0] if os.path.exists(kt) else ""
+    rp = subprocess.run([A.exe, "--replay", os.path.join(TB, "pick-selftest"), "4"], capture_output=True, text=True, creationflags=HIDDEN)
+    ok_pics = len(sb) == 2 and sb[0] != sb[1] and sa == sb[:1] and os.path.exists(b_png) and sha(b_png) == sha(a_png) and len(undone) == 1 and sha(undone[0]) != sha(a_png)
+    ok_kept = ("seed %s " % sb[0] if sb else "?") in first
+    report("keep twice then Ctrl+Z: the first picture is back and kept.txt names it, --replay equal",
+           ok_pics and ok_kept and rp.returncode == 0 and " equal " in rp.stdout and " ERR " not in la + lb,
+           "pictures %s, kept.txt \"%s\", replay: %s" % ("ok" if ok_pics else "WRONG", first[:60], rp.stdout.strip()[:80]))
+
+
+def t_typed_kept():
+    """words typed in "What it is" and not drawn with: kept when the window shuts (both faces) and on PgDn (another
+    item), and shown again when the item is loaded next time"""
+    res = []
+    for name, word, extra in (("typed_exit", "XYZZY", ["--click", "160,480"]), ("typed_pgdn", "QWERT", ["--click", "160,480", "--key", "27", "--key", "34"]),
+                              ("typed_gy", "GYTXT", ["--face", "guicy", "--click", "160,490"])):
+        T = folder(name)
+        log = run(T, ["4"] + extra[:2] + ["--type", " " + word] + extra[2:])
+        p = os.path.join(T, "pick-selftest", "004", "desc-upright.txt")
+        saved = os.path.exists(p) and open(p, encoding="utf-8").read().endswith(" " + word)
+        again = run(T, ["4"])
+        shown = [l for l in again.splitlines() if "[selftest] text boxes:" in l]
+        res.append(saved and bool(shown) and shown[0].rstrip().endswith(word + '"') and " ERR " not in log + again)
+    report("typed description kept on close (Nuklear, GUICy) and on PgDn", all(res), "close %s, PgDn %s, GUICy close %s" % tuple(res))
+
+
+def t_torn_lines():
+    """rounds.txt, rejected.txt and imported.txt whose last line has no end (a crash in the middle of an add): the next
+    line is put on a line of its own, never joined to it"""
+    T = folder("torn"); d4 = os.path.join(T, "pick-selftest", "004")
+    open(os.path.join(d4, "rounds.txt"), "wb").write(("0 %s 12" % A.model).encode())
+    open(os.path.join(d4, "rejected.txt"), "wb").write(("%s 99" % A.model).encode())
+    sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox")); os.makedirs(os.path.join(sb, "inbox-set"))
+    open(os.path.join(sb, "inbox-set", "imported.txt"), "wb").write(b"older.png\ttaken as 000, licence CC0")
+    shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(sb, "inbox", "torn one.png"))
+    open(os.path.join(sb, "inbox", "torn one.LICENSE.txt"), "w").write("License     : CC0\n")
+    aged(os.path.join(sb, "inbox"))
+    log = run(T, ["4", "--fake-draw", "500", "--draw", A.model, "4", "--cull", "1"])
+    log2 = run(T, ["4", "--inbox", "--inbox-dir", sb])
+    def lines(p): b = open(p, "rb").read(); return b, b.split(b"\r\n")
+    rb, rl = lines(os.path.join(d4, "rounds.txt")); jb, jl = lines(os.path.join(d4, "rejected.txt")); ib, il = lines(os.path.join(sb, "inbox-set", "imported.txt"))
+    new_rounds = [l.split() for l in rl[1:-1]]
+    ok_r = rl[0] == ("0 %s 12" % A.model).encode() and len(new_rounds) == 4 and all(len(r) >= 3 and r[1] == A.model.encode() and r[2].isdigit() for r in new_rounds) and rl[-1] == b""
+    ok_j = jl[0] == ("%s 99" % A.model).encode() and len(jl) == 3 and jl[1].split()[0] == A.model.encode() and jl[2] == b""
+    ok_i = il[0] == b"older.png\ttaken as 000, licence CC0" and len(il) == 3 and il[1].startswith(b"torn one.png\ttaken") and il[2] == b""
+    errs = [l for l in (log + log2).splitlines() if " ERR " in l and "-s12-32.png" not in l]     # the planted line's picture is not there: said, and fine
+    report("a cut-off last line: rounds.txt, rejected.txt and imported.txt get the next line on its own",
+           ok_r and ok_j and ok_i and not errs, "rounds %s, rejected %s, imported %s" % (ok_r, ok_j, ok_i))
+
+
 def t_gyface():
     """the window's second face (GUICy): chosen by --face guicy or voxup.ini face = guicy, never without one of them;
     its shot is GUICy's own picture; a click on the second picture, then Keep, keeps that picture; its text colours"""
@@ -752,7 +823,7 @@ def t_gyface():
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
-          "replay": t_replay}
+          "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines}
 
 
 def main():
