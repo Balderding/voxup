@@ -847,6 +847,17 @@ def t_sort():
     culled = [int(l.split("Picture ")[1].split()[0]) for l in log.splitlines() if "[pick] Picture " in l and " thrown out" in l]
     ok = sorted(order) == [1, 2, 3, 4] and order != [1, 2, 3, 4] and culled == order[:2] and " ERR " not in log
     report("S: best-guess order differs from the drawn order; Right and N follow it", ok, "order %s, N threw out %s" % (line or "none", culled))
+    # --guesseval (read only): a planted kept.txt naming the guess's first one, in a copy without the thrown-out ones
+    G = os.path.join(T, "geval"); os.makedirs(os.path.join(G, "004"))
+    rows = round_rows(T)
+    open(os.path.join(G, "004", "rounds.txt"), "w").write("".join("0 %s %s\n" % (m, s) for m, s in rows))
+    for m, s in rows: shutil.copy(os.path.join(d4, "%s-s%s-32.png" % (m, s)), os.path.join(G, "004"))
+    if order: open(os.path.join(G, "004", "kept.txt"), "w").write("x seed %s (round 1)\n" % rows[order[0] - 1][1])
+    before = tree(G, skip=())
+    r = subprocess.run([A.exe, "--guesseval", G, A.sprites], capture_output=True, text=True, creationflags=HIDDEN)
+    ge = [l for l in r.stdout.splitlines() if l.startswith("004 round 1: kept seed")]
+    report("--guesseval: the kept shot's rank by each guess, nothing written", r.returncode == 0 and bool(ge) and "2fit-col-lone (S) " in ge[0] and "all items: 1 items" in r.stdout and tree(G, skip=()) == before,
+           ge[0] if ge else (r.stdout + r.stderr).strip()[-120:])
 
 
 def t_pins():

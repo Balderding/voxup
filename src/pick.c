@@ -883,6 +883,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "--shrinkcheck")) { vlog_open(NULL, 0); vlog_echo(1); r = shrinkcheck_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--shrinkrace")) { vlog_open(NULL, 0); vlog_echo(0); r = race_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--replay") || !strcmp(argv[1], "--replayall")) { vlog_open(NULL, 0); vlog_echo(0); r = replay_cli(argc, argv); vlog_close(); return r; }
+        if (!strcmp(argv[1], "--guesseval")) { vlog_open(NULL, 0); vlog_echo(0); r = guesseval_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--unitcheck")) { vlog_open(NULL, 0); vlog_echo(0); r = unitcheck_cli(argc, argv); vlog_close(); return r; }
         if (!strcmp(argv[1], "--goldencheck") || !strcmp(argv[1], "--goldenmake")) { vlog_open(NULL, 0); vlog_echo(1); r = golden_cli(argc, argv, argv[1][8] == 'm'); vlog_close(); return r; }
         {   /* the old voxel upscaler's command line (voxup IN.raw OUT.raw [switches]) was retired: say so */
