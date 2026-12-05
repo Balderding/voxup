@@ -682,7 +682,10 @@ static int gui(int argc, char **argv) {
     while (running) {
         MSG msg;
         nk_input_begin(ctx);
-        if (shot) { Sleep(40); refresh = 1; }
+        if (shot) {   /* self-test: no wait while nothing works in the background (each step is a frame); while a worker
+                         does, up to 40 ms, woken early by its WM_APP post or any other message */
+            if (S.busy || S.dl_busy || S.rs_busy || S.qrun || SD_LOADING) MsgWaitForMultipleObjects(0, NULL, FALSE, 40, QS_ALLINPUT);
+            refresh = 1; }
         else if (!refresh) {
             if (GetMessageW(&msg, NULL, 0, 0) <= 0) running = 0;
             else { TranslateMessage(&msg); DispatchMessageW(&msg); }
