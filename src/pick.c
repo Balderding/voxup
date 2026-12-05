@@ -132,9 +132,15 @@ static int undo_push(void *stack, int *n, size_t size, int cap) {
     return (*n)++;
 }
 #define UNDO_PUSH(a, n) undo_push((a), &(n), sizeof (a)[0], (int)(sizeof (a) / sizeof (a)[0]))
+/* one line added at the end. A file whose last line was cut off (a crash in the middle of an add) gets that line ended
+   first, so the new line never joins it ("0 erniet 12" + "1 erniet 345" would read as seed 121) */
 static void append_line(const char *p, const char *line) {
-    FILE *f = fopen(p, "ab");
+    FILE *f = fopen(p, "a+b"); int last = '\n';
     if (!f) { vlog(VLOG_ERR, "file", "could not add to %s: %s", p, vlog_errno()); return; }
+    if (fseek(f, -1, SEEK_END) == 0) last = fgetc(f);     /* an empty file has no last byte: nothing to end */
+    fseek(f, 0, SEEK_END);
+    if (last == '\r') fputs("\n", f);
+    else if (last != '\n' && last != EOF) { fputs("\r\n", f); vlog(VLOG_WARN, "file", "%s: its last line had no end (cut off?): ended it before adding", p); }
     fputs(line, f); fputs("\r\n", f); fclose(f);
 }
 typedef struct { unsigned char *p; size_t n, cap; } Buf;

@@ -635,6 +635,30 @@ def t_typed_kept():
     report("typed description kept on close (Nuklear, GUICy) and on PgDn", all(res), "close %s, PgDn %s, GUICy close %s" % tuple(res))
 
 
+def t_torn_lines():
+    """rounds.txt, rejected.txt and imported.txt whose last line has no end (a crash in the middle of an add): the next
+    line is put on a line of its own, never joined to it"""
+    T = folder("torn"); d4 = os.path.join(T, "pick-selftest", "004")
+    open(os.path.join(d4, "rounds.txt"), "wb").write(("0 %s 12" % A.model).encode())
+    open(os.path.join(d4, "rejected.txt"), "wb").write(("%s 99" % A.model).encode())
+    sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox")); os.makedirs(os.path.join(sb, "inbox-set"))
+    open(os.path.join(sb, "inbox-set", "imported.txt"), "wb").write(b"older.png\ttaken as 000, licence CC0")
+    shutil.copy(os.path.join(A.sprites, "059.png"), os.path.join(sb, "inbox", "torn one.png"))
+    open(os.path.join(sb, "inbox", "torn one.LICENSE.txt"), "w").write("License     : CC0\n")
+    aged(os.path.join(sb, "inbox"))
+    log = run(T, ["4", "--fake-draw", "500", "--draw", A.model, "4", "--cull", "1"])
+    log2 = run(T, ["4", "--inbox", "--inbox-dir", sb])
+    def lines(p): b = open(p, "rb").read(); return b, b.split(b"\r\n")
+    rb, rl = lines(os.path.join(d4, "rounds.txt")); jb, jl = lines(os.path.join(d4, "rejected.txt")); ib, il = lines(os.path.join(sb, "inbox-set", "imported.txt"))
+    new_rounds = [l.split() for l in rl[1:-1]]
+    ok_r = rl[0] == ("0 %s 12" % A.model).encode() and len(new_rounds) == 4 and all(len(r) >= 3 and r[1] == A.model.encode() and r[2].isdigit() for r in new_rounds) and rl[-1] == b""
+    ok_j = jl[0] == ("%s 99" % A.model).encode() and len(jl) == 3 and jl[1].split()[0] == A.model.encode() and jl[2] == b""
+    ok_i = il[0] == b"older.png\ttaken as 000, licence CC0" and len(il) == 3 and il[1].startswith(b"torn one.png\ttaken") and il[2] == b""
+    errs = [l for l in (log + log2).splitlines() if " ERR " in l and "-s12-32.png" not in l]     # the planted line's picture is not there: said, and fine
+    report("a cut-off last line: rounds.txt, rejected.txt and imported.txt get the next line on its own",
+           ok_r and ok_j and ok_i and not errs, "rounds %s, rejected %s, imported %s" % (ok_r, ok_j, ok_i))
+
+
 def t_gyface():
     """the window's second face (GUICy): chosen by --face guicy or voxup.ini face = guicy, never without one of them;
     its shot is GUICy's own picture; a click on the second picture, then Keep, keeps that picture; its text colours"""
@@ -666,7 +690,7 @@ def t_gyface():
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
           "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "credits": t_credits,
           "gyface": t_gyface,
-          "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept}
+          "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines}
 
 
 def main():
