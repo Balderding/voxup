@@ -1242,11 +1242,24 @@ int shrink(ShrinkCtx *cx, const unsigned char *drw, int dw, int dh, const unsign
     lin_init();
     shrink_size(o, ow, oh, &W, &H);
     if (dw < 16 || dh < 16) return 0;
-    cut = st_cutout(drw, dw, dh, o);                                         /* 1. cut-out */
-    if (!bbox_a(cut, dw, dh, 0, &cx0, &cy0, &cx1, &cy1) || !bbox_a(orig, ow, oh, 0, &bx0, &by0, &bx1, &by1)) { free(cut); return 0; }
-    cw = cx1 - cx0; chh = cy1 - cy0;
+    {   ShrinkCut *k = cx->cut;
+        if (k && k->drw == drw && k->dw == dw && k->dh == dh && k->bg_dist == o->bg_dist && k->magenta == o->magenta && k->flood == o->flood) {
+            if (!k->ok || !bbox_a(orig, ow, oh, 0, &bx0, &by0, &bx1, &by1)) return 0;      /* the kept cut-out (ShrinkCut) */
+            cw = k->cw; chh = k->chh; crop = xm((size_t)cw * chh * 4); memcpy(crop, k->crop, (size_t)cw * chh * 4);
+        } else {
+            int got;
+            cut = st_cutout(drw, dw, dh, o);                                         /* 1. cut-out */
+            got = bbox_a(cut, dw, dh, 0, &cx0, &cy0, &cx1, &cy1);
+            if (k) { free(k->crop); k->crop = NULL; k->drw = drw; k->dw = dw; k->dh = dh; k->bg_dist = o->bg_dist; k->magenta = o->magenta; k->flood = o->flood; k->ok = 0; }
+            if (!got || !bbox_a(orig, ow, oh, 0, &bx0, &by0, &bx1, &by1)) {
+                if (k && got) { k->cw = cx1 - cx0; k->chh = cy1 - cy0; k->crop = st_crop(cut, dw, cx0, cy0, k->cw, k->chh); k->ok = 1; }
+                free(cut); return 0; }
+            cw = cx1 - cx0; chh = cy1 - cy0;
+            crop = st_crop(cut, dw, cx0, cy0, cw, chh); free(cut);
+            if (k) { k->cw = cw; k->chh = chh; k->crop = xm((size_t)cw * chh * 4); memcpy(k->crop, crop, (size_t)cw * chh * 4); k->ok = 1; }
+        }
+    }
     st_fit(o, W, H, ow, oh, bx0, by0, bx1, by1, cw, chh, &f);                /* 3. fit */
-    crop = st_crop(cut, dw, cx0, cy0, cw, chh); free(cut);
     st_before(crop, cw, chh, o, (double)cw / f.w);                           /* 2. before (needs the scale, for sharpening) */
     lin = st_planes(crop, cw, chh, o, pl); free(crop);
     st_method(cx, o, pl, cw, chh, f.w, f.h, orig, ow, oh, rs);               /* 4. the method */

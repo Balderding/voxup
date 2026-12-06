@@ -163,7 +163,8 @@ typedef struct { int model; unsigned seed; int src; volatile int st; unsigned ch
                  unsigned char *drw; int dw, dh; char err[200];
                  int hid;             /* hid: thrown out with N (no new one drawn): an empty cell until Ctrl+Z or the item is loaded again */
                  double gcx, gcy; int gstars;   /* its sprite's grid snap (ShrinkCtx's grid_*), with res */
-                 unsigned rver, gver; int guess; } Shot;   /* rver: res made again (set_res); guess: S's score of res, made at gver */
+                 unsigned rver, gver; int guess;    /* rver: res made again (set_res); guess: S's score of res, made at gver */
+                 LONG dseq; } Shot;                 /* dseq: drw's load number, new for every drawing read (its kept cut-out, CUTS) */
 #define MAXSHOT 40
 typedef struct { int n; Shot s[MAXSHOT]; } Round;
 #define MAXR 200

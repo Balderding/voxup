@@ -126,7 +126,7 @@ static void finish_shot(int item, int round, Shot *s, const void *pngb, size_t p
     d = stbi_load_from_memory(pngb, (int)pngn, &dw, &dh, &n, 3);
     { static unsigned char std32[32 * 32 * 4];
     if (!d || dw < 16 || dh < 16 || !to32(d, dw, dh, fitpic(s->src), 16, 16, std32, 1)) { snprintf(s->err, sizeof s->err, "nothing to cut out of the picture"); if (d) stbi_image_free(d); s->st = ST_FAIL; return; }
-    s->drw = d; s->dw = dw; s->dh = dh;
+    s->drw = d; s->dw = dw; s->dh = dh; s->dseq = InterlockedIncrement(&CUT_SEQ);
     { ShrinkOpt o; LONG gen; EnterCriticalSection(&S.cs); o = S.opt; gen = S.optgen; LeaveCriticalSection(&S.cs); set_res(s, std32, 32, 32, -1, NULL); reshape_one(item, s, &o, gen); }
     shotpath(item, s, 1, path, sizeof path);       /* the standard sprite, as before (rounds.txt's shots load from it) */
     if (!stbi_write_png(path, 32, 32, 4, std32, 32 * 4)) vlog(VLOG_ERR, "png", "could not write %s", path); }

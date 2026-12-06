@@ -241,17 +241,49 @@ static const unsigned char *shot_shrink_args(const Shot *s, const ShrinkOpt *o, 
     outline_for(oo, s->src);
     return fit_for(s->src, oo, fw, fh);
 }
+/* the drawings' cut-outs (shrink.h ShrinkCut, w5c 2026-12-05): a settings change cuts each drawing out once, not on
+   every change. Keyed on the drawing's load number (Shot.dseq, never used again for another drawing, so a drawing
+   freed and another read to the same address never finds the old one). At most CUT_N kept and CUT_MAX bytes; the one
+   used longest ago goes first. A job takes its entry out while it shrinks and puts it back after (CUT_LOCK) */
+#define CUT_N 48
+#define CUT_MAX ((size_t)128 << 20)
+static struct { LONG dseq; unsigned used; ShrinkCut c; } CUTS[CUT_N];
+static SRWLOCK CUT_LOCK = SRWLOCK_INIT; static volatile LONG CUT_SEQ; static unsigned CUT_TICK;
+static void cut_take(LONG dseq, ShrinkCut *c) {
+    int i; memset(c, 0, sizeof *c);
+    if (!dseq) return;
+    AcquireSRWLockExclusive(&CUT_LOCK);
+    for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq == dseq) { *c = CUTS[i].c; memset(&CUTS[i], 0, sizeof CUTS[i]); break; }
+    ReleaseSRWLockExclusive(&CUT_LOCK);
+}
+static void cut_put(LONG dseq, ShrinkCut *c) {
+    int i, at = -1; size_t total = c->ok ? (size_t)c->cw * c->chh * 4 : 0;
+    if (!dseq || total > CUT_MAX) { free(c->crop); return; }
+    AcquireSRWLockExclusive(&CUT_LOCK);
+    for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq == dseq) { free(CUTS[i].c.crop); memset(&CUTS[i], 0, sizeof CUTS[i]); }     /* never two */
+    for (;;) {      /* room: a free entry and the bytes, else the one used longest ago dropped */
+        int old = -1; size_t have = 0;
+        for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq) { have += CUTS[i].c.ok ? (size_t)CUTS[i].c.cw * CUTS[i].c.chh * 4 : 0; if (old < 0 || CUTS[i].used < CUTS[old].used) old = i; } else if (at < 0) at = i;
+        if (at >= 0 && have + total <= CUT_MAX) break;
+        free(CUTS[old].c.crop); memset(&CUTS[old], 0, sizeof CUTS[old]); at = -1;
+    }
+    CUTS[at].dseq = dseq; CUTS[at].used = ++CUT_TICK; CUTS[at].c = *c;
+    ReleaseSRWLockExclusive(&CUT_LOCK);
+}
 static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
     unsigned char *out; int W, H;      /* its own buffer: the reshaper and the drawing thread both come here (review A1) */
     if (!s->drw) {
         char p[MAX_PATH]; int n; shotpath(item, s, 0, p, sizeof p);
         InterlockedIncrement(&BN_DRWLOAD);
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
+        s->dseq = InterlockedIncrement(&CUT_SEQ);
     }
     shrink_size(o, 16, 16, &W, &H);
-    { ShrinkOpt oo; int fw, fh; ShrinkCtx cx; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh, &cx);
+    { ShrinkOpt oo; int fw, fh; ShrinkCtx cx; ShrinkCut kc; LONG dseq = s->dseq; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh, &cx);
       out = xmalloc(128 * 128 * 4);
+      cut_take(dseq, &kc); cx.cut = dseq ? &kc : NULL;
       if (shrink(&cx, s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen, &cx); else s->gen = gen;
+      cut_put(dseq, &kc);
       free(out); }
 }
 /* the reshaper's thread: its item is fixed when it starts (never S.item, which choose() changes), and stop_reshape
