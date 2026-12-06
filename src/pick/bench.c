@@ -76,7 +76,7 @@ static void bench_run(void) {
     {   /* the models' picture for ComfyUI: made, written as in.png and encoded for the upload */
         Buf png = { 0 }; unsigned char *pic; LONG e0 = BN_PNGENC;
         a = bn_now();
-        if ((pic = make_input(S.item))) { stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3); InterlockedIncrement(&BN_PNGENC); free(pic); }
+        if ((pic = make_input_png(S.item, &png))) free(pic);      /* as upload_input makes it */
         vlog(VLOG_INFO, "bench", "the models' picture for an upload: %.1f ms, %ld PNGs of 1024 x 1024 encoded (%zu bytes)", bn_ms(a, bn_now()), BN_PNGENC - e0, png.n);
         free(png.p);
     }
