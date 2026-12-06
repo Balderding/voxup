@@ -422,6 +422,20 @@ def t_busy_redraw():
     report("X while the round draws: the new picture is drawn with the words round-R.txt names", ok, drawn[0] if drawn else "no redraw seen")
 
 
+def t_winfiles():
+    """w5a item 1: a preset saved and a prompt changed while the inbox set is shown go to the game set's work folder
+    (the one read at the start), as pick.ini does; the inbox set's work folder gets neither"""
+    T = folder("winfiles"); sb = inbox_sb(T)
+    run(T, ["4", "--inbox", "--inbox-dir", sb, "--preset", "w5apreset", "--prompt", "w5a prompt words"])
+    gw = os.path.join(T, "pick-selftest"); iw = os.path.join(sb, "inbox-set", "pick")
+    def txt(p): return open(p, encoding="utf-8", errors="replace").read() if os.path.exists(p) else ""
+    def prompts(d): return [f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith("-prompt.txt") and "w5a prompt words" in txt(os.path.join(d, f))]
+    gp = "w5apreset|" in txt(os.path.join(gw, "presets.txt")); ip = os.path.exists(os.path.join(iw, "presets.txt"))
+    gq = prompts(gw); iq = prompts(iw)
+    report("presets.txt and ID-prompt.txt: changed while the inbox set is shown, kept in the game's work folder", gp and not ip and len(gq) == 1 and not iq,
+           "game: preset %s, prompt %s; inbox: preset %s, prompt %s" % ("there" if gp else "missing", gq[0] if gq else "missing", "there" if ip else "none", iq[0] if iq else "none"))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -1071,7 +1085,7 @@ def t_triage():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
           "sort": t_sort, "pins": t_pins, "extras": t_extras_off,

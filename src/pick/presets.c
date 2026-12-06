@@ -38,7 +38,7 @@ static void load_presets(void) {
     S.np = 0; memset(S.phid, 0, sizeof S.phid);
     for (i = 0; i < (int)(sizeof PRESET_B / sizeof PRESET_B[0]); i++) { snprintf(S.pname[S.np], 32, "%s", PRESET_B[i][0]); snprintf(S.pset[S.np], 400, "%s", PRESET_B[i][1]); S.np++; }
     S.nbuiltin = S.np;
-    snprintf(p, sizeof p, "%s\\presets.txt", WORK);
+    snprintf(p, sizeof p, "%s\\presets.txt", win_work());
     if ((t = read_all(p, NULL))) for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) {     /* the user's own (the file may be missing) */
         char *bar = strchr(l, '|'); int k;
         if (!bar || bar == l) continue; *bar = 0;
@@ -54,7 +54,7 @@ static void save_preset(const char *name) {
     char p[MAX_PATH], l[500], s[400];
     if (!name[0] || strchr(name, '|')) { status("Give the preset a name first (no | in it)."); return; }
     opt_line(&S.opt, 0, s, sizeof s);
-    snprintf(p, sizeof p, "%s\\presets.txt", WORK); snprintf(l, sizeof l, "%s|%s", name, s); append_line(p, l);
+    snprintf(p, sizeof p, "%s\\presets.txt", win_work()); snprintf(l, sizeof l, "%s|%s", name, s); append_line(p, l);
     load_presets(); status("Preset \"%s\" saved: one click in the bar over the pictures.", name);
 }
 /* the item's own shrink settings: NNN\shrink.txt (all keys that differ from the standard, the size too) */
