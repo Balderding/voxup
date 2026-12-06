@@ -92,6 +92,7 @@ static const char *std_prompt(int kind) { return kind == 1 ? KONTEXT_T : kind ==
 /* ---------------------------------------------------------------- small helpers */
 static char WORK[MAX_PATH];                 /* out\pick beside the exe */
 static int INBOX_ON; static char INBOX_SET[MAX_PATH];    /* the inbox set is shown (Q4); its folder, out\inbox-set */
+static const char *win_work(void);          /* pick/inbox.c: the game set's work folder, also while the inbox set is shown */
 static char EXEDIR[MAX_PATH];               /* the folder voxup.exe is in: voxup.ini is there */
 static char MODELS[MAX_PATH];               /* voxup.ini models = (else models beside the exe): models.txt and one ComfyUI graph per model */
 
@@ -340,7 +341,7 @@ static void save_bmp(const char *path, int W, int H) {      /* the window's real
    inbox's then, and startup reads only the game's: a change made there was lost; review 12-03, w1a item 3). item= is
    the game's item. An item's own settings stay in its own set (NNN shrink.txt) */
 static void settings(int save) {
-    char p[MAX_PATH], *t, *q; snprintf(p, sizeof p, "%s\\pick.ini", INBOX_ON ? GAME_PATHS.work : WORK);
+    char p[MAX_PATH], *t, *q; snprintf(p, sizeof p, "%s\\pick.ini", win_work());
     int i, m, any = 0;
     if (save) {       /* item=NNN, then n.ID=N: how many pictures each model draws */
         Buf b = { 0 }; char l[80];
@@ -531,7 +532,7 @@ static float dpi_of(HWND w) {
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_busy_redraw = 0, test_upload = 0, test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
-    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0, test_kpick[8], ntest_kpick = 0, kpi = 0, test_pin = 0; const char *test_find = NULL; int i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
+    int test_churn = 0, test_credits = 0, test_poll = 0, test_switch = 0, test_indexed = 0, test_cull = 0, test_keep = 0, test_undo = 0, test_tab = -1, test_keys_open = 0, test_item = -1, test_redraw = -1, test_keys[8], ntest_keys = 0, test_clk[8][3], ntest_clk = 0, test_kpick[8], ntest_kpick = 0, kpi = 0, test_pin = 0; const char *test_find = NULL, *test_preset = NULL, *test_prompt = NULL; int test_browse = 0, i, k, W = 1440, H = 940, running = 1, refresh = 1, frames = 0;
     WNDCLASSW wc; RECT rc; DWORD style = WS_OVERLAPPEDWINDOW; HDC dc; GdiFont *font; struct nk_context *ctx; char p[MAX_PATH], *t;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jl;
     if (argc > 1 && !strcmp(argv[1], "--selftest")) {
@@ -564,6 +565,9 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--redraw") && i + 1 < argc) test_redraw = atoi(argv[++i]);   /* that picture thrown out, drawn again */
             else if (!strcmp(argv[i], "--pin") && i + 1 < argc) test_pin = atoi(argv[++i]);         /* after the keys: pin N (1, 2 ...) clicked */
             else if (!strcmp(argv[i], "--find") && i + 1 < argc) test_find = argv[++i];             /* the Find box, Enter pressed */
+            else if (!strcmp(argv[i], "--browse") && i + 1 < argc) test_browse = atoi(argv[++i]);   /* Back / Next that many times (to the first round and back), GDI objects logged */
+            else if (!strcmp(argv[i], "--preset") && i + 1 < argc) test_preset = argv[++i];         /* "Save as preset" with that name (after --inbox) */
+            else if (!strcmp(argv[i], "--prompt") && i + 1 < argc) test_prompt = argv[++i];         /* the first model's prompt typed (after --inbox; saved at the end) */
             else if (!strcmp(argv[i], "--click") && i + 1 < argc && ntest_clk < 8) { test_clk[ntest_clk][2] = 1; sscanf(argv[++i], "%d,%d,%d", &test_clk[ntest_clk][0], &test_clk[ntest_clk][1], &test_clk[ntest_clk][2]); ntest_clk++; }   /* X,Y[,N]: N 1 a click, 2 a double-click, 3 a right-click */
             else if (!strcmp(argv[i], "--size") && i + 1 < argc) { sscanf(argv[++i], "%dx%d", &W, &H); if (W < WIN_MIN_W) W = WIN_MIN_W; if (H < WIN_MIN_H) H = WIN_MIN_H; }   /* the hidden window's size */
 #if SD_BUILT
@@ -613,7 +617,7 @@ static int gui(int argc, char **argv) {
     vk_there();         /* said at the start (the Problem line), not at the first Draw */
 #endif
     for (i = 0; i < S.nm; i++) {     /* each model's prompt: out\pick\ID-prompt.txt when changed, else its standard one */
-        snprintf(p, sizeof p, "%s\\%s-prompt.txt", WORK, S.m[i].id);
+        snprintf(p, sizeof p, "%s\\%s-prompt.txt", win_work(), S.m[i].id);
         if ((t = read_all(p, NULL))) { wrap(t, S.m[i].prompt, sizeof S.m[i].prompt, 34); free(t); }
         else wrap(std_prompt(S.m[i].edit), S.m[i].prompt, sizeof S.m[i].prompt, 34);
     }
@@ -705,6 +709,8 @@ static int gui(int argc, char **argv) {
         if (test_item >= 0) for (i = 0; i < S.nlist; i++) if (S.list[i] == test_item) { choose(i); break; } }   /* ITEM: that one of the inbox set */
     if (test_from) { int f; for (f = 0; f < 3; f++) if (!strcmp(test_from, FROM_NAMES[f]) && (f != FROM_UP || S.has_up)) { S.from = f; load_desc_text(S.item); } }
     if (test_find) { snprintf(S.find, sizeof S.find, "%s", test_find); first_fit(); }
+    if (shot && test_preset) save_preset(test_preset);
+    if (shot && test_prompt && S.nm) wrap(test_prompt, S.m[0].prompt, sizeof S.m[0].prompt, 34);
     if (shot && test_get) { if ((k = find_model(test_get)) < 0) vlog(VLOG_ERR, "selftest", "--get: no model \"%s\"", test_get); else start_get(k); }
     vlog(VLOG_INFO, "pick", "window open%s, %d items, %d models", shot ? " (self-test, off screen)" : "", S.nlist, S.nm);
     while (running) {
@@ -733,6 +739,7 @@ static int gui(int argc, char **argv) {
         GetClientRect(S.wnd, &rc);
         if (shot) { rc.right = W; rc.bottom = H; }
         else { rc.right = (LONG)(rc.right / S.ui); rc.bottom = (LONG)(rc.bottom / S.ui); }     /* logical pixels (B9) */
+        rounds_trim();    /* before the frame: the last frame's drawing is done with any round it showed */
         bench_frame_begin();
         if (FACE) gyf_frame(shot != NULL);
         else if (S.empty) empty_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
@@ -780,6 +787,14 @@ static int gui(int argc, char **argv) {
             if (ntest_keys) { static int kk; PostMessageA(S.wnd, WM_KEYDOWN, (WPARAM)test_keys[kk], 0); vlog(VLOG_INFO, "selftest", "key %d pressed", test_keys[kk]); if (++kk == ntest_keys) ntest_keys = 0; continue; }
             if (test_pin > 0) { pin_choose(test_pin - 1); test_pin = 0; continue; }
             if (test_redraw >= 0 && S.nr) { redraw_one(test_redraw); test_redraw = -1; continue; }
+            if (test_browse && S.nr > 1) {    /* rounds browsed as Back / Next do it: one a frame, so each one's cells are drawn */
+                static int dir = -1, steps; static DWORD g0, gmax; DWORD g = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+                if (!steps) g0 = g; if (g > gmax) gmax = g;
+                if (S.cur == 0) dir = 1; else if (S.cur == S.nr - 1) dir = -1;
+                k_round(dir < 0 ? VK_HOME : VK_END); steps++;
+                if (!--test_browse) vlog(VLOG_INFO, "selftest", "--browse: %d steps over %d rounds, GDI objects %lu at the start, at most %lu, %lu now",
+                                         steps, S.nr, (unsigned long)g0, (unsigned long)gmax, (unsigned long)g);
+                continue; }
             if (ndraw && !drawn) { drawn = 1; if (round_size() > 0) { start_round(); continue; } vlog(VLOG_ERR, "selftest", "--draw: no ready model to draw with"); }
             if (S.nr && S.sel < 0) { int ord[MAXSHOT], n = shown_order(ord, NULL);      /* the first one shown (S: in best-guess order) */
                 for (i = 0; i < n; i++) if (S.r[S.cur].s[ord[i]].st == ST_DONE && !S.r[S.cur].s[ord[i]].hid) { S.sel = ord[i]; break; } if (S.sel >= 0) continue; }

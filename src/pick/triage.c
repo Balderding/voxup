@@ -5,11 +5,12 @@
    Up / Down (PgUp / PgDn, Home / End): the item; Left / Right: the picture; Enter keeps it through the normal Keep (the
    same files and records; Ctrl+Z undoes it); Q queues the item; Esc or T closes the page.
    Only the rows on screen hold pictures: a row that scrolls off gives its bitmaps back, so a 512-item set never runs
-   out of GDI objects. Nuklear face only for now. */
+   out of GDI objects. Both faces: the rows, keys and pictures are here; the Nuklear face draws the page in
+   triage_frame below, the GUICy face in gyf_triage (pick/gy_frame.c), which joins a row's pictures into one bitmap (gy). */
 #define TR_C 4                     /* the best guesses shown per row */
 #define TR_ROWH 92
 typedef struct { char mid[24]; unsigned seed; int guess; } TrCand;
-typedef struct { int item, got, nround, nshot, ncand; TrCand c[TR_C]; HBITMAP bo, bk, bc[TR_C]; int kw, kh, pics; } TrRow;
+typedef struct { int item, got, nround, nshot, ncand; TrCand c[TR_C]; HBITMAP bo, bk, bc[TR_C], gy; int kw, kh, pics; } TrRow;
 static struct { int open, n, row, col, top, vis, logged_top, logged_n; float ui; TrRow r[512]; } TR;
 static int TR_BMS;                 /* bitmaps the sheet holds now */
 
@@ -18,7 +19,8 @@ static void tr_unpics(TrRow *r) {
     int j;
     if (r->bo) { DeleteObject(r->bo); TR_BMS--; } if (r->bk) { DeleteObject(r->bk); TR_BMS--; }
     for (j = 0; j < TR_C; j++) if (r->bc[j]) { DeleteObject(r->bc[j]); TR_BMS--; }
-    r->bo = r->bk = NULL; memset(r->bc, 0, sizeof r->bc); r->pics = 0;
+    if (r->gy) { DeleteObject(r->gy); TR_BMS--; }      /* the GUICy face's joined row (its copy in GUICy goes when a new bitmap takes the handle) */
+    r->bo = r->bk = r->gy = NULL; memset(r->bc, 0, sizeof r->bc); r->pics = 0;
 }
 /* the shape a shot is measured against: the original 16, or for a shot drawn from the upright picture that picture
    (32 x 32: the hand-made one, else the one made here), as S does for the shown item */
@@ -155,23 +157,41 @@ static int tr_key(int vk, int mods) {
     }
     return 1;
 }
+/* the rows on screen for vis rows of room (both faces): TR.top follows the chosen row; the rows off screen give their
+   bitmaps back; returns the end (one past the last row shown) */
+static int tr_view(int vis) {
+    int i, end;
+    if (TR.ui != S.ui) { for (i = 0; i < TR.n; i++) tr_unpics(&TR.r[i]); TR.ui = S.ui; }     /* another monitor scale: made again */
+    TR.vis = vis < 1 ? 1 : vis;
+    if (TR.row < TR.top) TR.top = TR.row;
+    if (TR.row >= TR.top + TR.vis) TR.top = TR.row - TR.vis + 1;
+    if (TR.top > TR.n - TR.vis) TR.top = TR.n - TR.vis > 0 ? TR.n - TR.vis : 0;
+    end = TR.top + TR.vis < TR.n ? TR.top + TR.vis : TR.n;
+    for (i = 0; i < TR.n; i++) if (TR.r[i].pics && (i < TR.top || i >= end)) tr_unpics(&TR.r[i]);     /* off screen: bitmaps given back */
+    return end;
+}
+static void tr_wheel(int d) {      /* the mouse wheel: d -1 up a row, 1 down; the chosen row stays on screen */
+    TR.top += d; if (TR.top < 0) TR.top = 0;
+    if (TR.row < TR.top) tr_go(TR.top); if (TR.row >= TR.top + TR.vis) tr_go(TR.top + TR.vis - 1);
+}
+static void tr_log_rows(int end) {      /* the rows on screen and the pictures held, logged when they change */
+    if (TR.logged_top != TR.top || TR.logged_n != end - TR.top) {
+        TR.logged_top = TR.top; TR.logged_n = end - TR.top;
+        vlog(VLOG_INFO, "triage", "rows %d-%d of %d on screen: %d pictures held (at most %d), %lu GDI objects in voxup", TR.top + 1, end, TR.n, TR_BMS, (end - TR.top) * (2 + TR_C),
+             (unsigned long)GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS));
+    }
+}
 static int triage_frame(struct nk_context *ctx, int W, int H) {
     char lab[700]; int i, j, end; const struct nk_user_font *f = ctx->style.font;
     S.typing = 0;
     nk_ext_frame(GetTickCount());
-    if (TR.ui != S.ui) { for (i = 0; i < TR.n; i++) tr_unpics(&TR.r[i]); TR.ui = S.ui; }     /* another monitor scale: made again */
     if (!nk_begin(ctx, "voxup", nk_rect(0, 0, (float)W, (float)H), NK_WINDOW_NO_SCROLLBAR)) { nk_end(ctx); return 0; }
     {   static const int TW[] = { 0, 130 }; nk_ext_row(ctx, 30, 2, TW);
         snprintf(lab, sizeof lab, "Triage (%s): %d item%s%s%s%s", INBOX_ON ? "the inbox" : "the game's set", TR.n, TR.n == 1 ? "" : "s", S.find[0] ? " that fit \"" : "", S.find, S.find[0] ? "\"" : "");
         nk_label_colored(ctx, lab, NK_TEXT_LEFT, GOLD);
         if (button(ctx, "Close (Esc)", 1, 1)) { tr_close(); nk_end(ctx); return 0; } }
     nk_ext_wrap_label(ctx, "Up / Down: item   Left / Right: picture   Enter: keep it (Ctrl+Z undoes)   Q: queue the item   Esc or T: close. Best guesses: the newest round's best 4 by S's guess.", DIM, W - 40);
-    TR.vis = (H - 130) / (TR_ROWH + 4); if (TR.vis < 1) TR.vis = 1;
-    if (TR.row < TR.top) TR.top = TR.row;
-    if (TR.row >= TR.top + TR.vis) TR.top = TR.row - TR.vis + 1;
-    if (TR.top > TR.n - TR.vis) TR.top = TR.n - TR.vis > 0 ? TR.n - TR.vis : 0;
-    end = TR.top + TR.vis < TR.n ? TR.top + TR.vis : TR.n;
-    for (i = 0; i < TR.n; i++) if (TR.r[i].pics && (i < TR.top || i >= end)) tr_unpics(&TR.r[i]);     /* off screen: bitmaps given back */
+    end = tr_view((H - 130) / (TR_ROWH + 4));
     for (i = TR.top; i < end; i++) {
         TrRow *r = &TR.r[i]; struct nk_rect b; struct nk_command_buffer *cv; struct nk_image im; float x0, py; char nm[64], tag[96]; int len, sel = i == TR.row;
         struct nk_color cell = nk_rgb(40, 42, 50), tc;
@@ -206,16 +226,11 @@ static int triage_frame(struct nk_context *ctx, int W, int H) {
         }
         if (nk_input_is_mouse_click_down_in_rect(&ctx->input, NK_BUTTON_LEFT, b, nk_true) && TR.row != i) tr_go(i);
     }
-    if (ctx->input.mouse.scroll_delta.y != 0) { int d = ctx->input.mouse.scroll_delta.y > 0 ? -1 : 1; TR.top += d; if (TR.top < 0) TR.top = 0;
-        if (TR.row < TR.top) tr_go(TR.top); if (TR.row >= TR.top + TR.vis) tr_go(TR.top + TR.vis - 1); }
+    if (ctx->input.mouse.scroll_delta.y != 0) tr_wheel(ctx->input.mouse.scroll_delta.y > 0 ? -1 : 1);
     nk_layout_row_dynamic(ctx, 22, 1);
     {   char st[600]; EnterCriticalSection(&S.cs); snprintf(st, sizeof st, "%s", S.status); LeaveCriticalSection(&S.cs);
         snprintf(lab, sizeof lab, "Rows %d-%d of %d.  %s", TR.top + 1, end, TR.n, st); nk_label_colored(ctx, lab, NK_TEXT_LEFT, DIM); }
-    if (TR.logged_top != TR.top || TR.logged_n != end - TR.top) {
-        TR.logged_top = TR.top; TR.logged_n = end - TR.top;
-        vlog(VLOG_INFO, "triage", "rows %d-%d of %d on screen: %d pictures held (at most %d), %lu GDI objects in voxup", TR.top + 1, end, TR.n, TR_BMS, (end - TR.top) * (2 + TR_C),
-             (unsigned long)GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS));
-    }
+    tr_log_rows(end);
     nk_end(ctx);
     return 0;
 }

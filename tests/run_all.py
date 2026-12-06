@@ -422,6 +422,54 @@ def t_busy_redraw():
     report("X while the round draws: the new picture is drawn with the words round-R.txt names", ok, drawn[0] if drawn else "no redraw seen")
 
 
+def t_winfiles():
+    """w5a item 1: a preset saved and a prompt changed while the inbox set is shown go to the game set's work folder
+    (the one read at the start), as pick.ini does; the inbox set's work folder gets neither"""
+    T = folder("winfiles"); sb = inbox_sb(T)
+    run(T, ["4", "--inbox", "--inbox-dir", sb, "--preset", "w5apreset", "--prompt", "w5a prompt words"])
+    gw = os.path.join(T, "pick-selftest"); iw = os.path.join(sb, "inbox-set", "pick")
+    def txt(p): return open(p, encoding="utf-8", errors="replace").read() if os.path.exists(p) else ""
+    def prompts(d): return [f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith("-prompt.txt") and "w5a prompt words" in txt(os.path.join(d, f))]
+    gp = "w5apreset|" in txt(os.path.join(gw, "presets.txt")); ip = os.path.exists(os.path.join(iw, "presets.txt"))
+    gq = prompts(gw); iq = prompts(iw)
+    report("presets.txt and ID-prompt.txt: changed while the inbox set is shown, kept in the game's work folder", gp and not ip and len(gq) == 1 and not iq,
+           "game: preset %s, prompt %s; inbox: preset %s, prompt %s" % ("there" if gp else "missing", gq[0] if gq else "missing", "there" if ip else "none", iq[0] if iq else "none"))
+
+
+def t_gdi():
+    """w5a item 2: only the shown round keeps its pictures' Windows bitmaps: 50 stored rounds of 40 browsed to the first
+    and back, the process's GDI objects stay near one round's worth (they grew by every round browsed past)"""
+    T = seeded("gdi"); rp = os.path.join(T, "pick-selftest", "004", "rounds.txt")
+    lines = [l.split(None, 1)[1] for l in open(rp, encoding="utf-8").read().splitlines() if l.strip()]
+    nr = 50
+    with open(rp, "w", encoding="utf-8", newline="\r\n") as f:
+        for rd in range(nr):
+            for i in range(40): f.write("%d %s\n" % (rd, lines[i % len(lines)]))
+    log = run(T, ["4", "--browse", str(2 * nr)])
+    ln = [l for l in log.splitlines() if "--browse:" in l]
+    g = [int(x) for x in ln[0].split("GDI objects ")[1].replace(" at the start, at most ", " ").replace(", ", " ").replace(" now", "").split()] if ln else []
+    ok = len(g) == 3 and g[1] - g[0] <= 120 and "over %d rounds" % nr in ln[0]
+    report("GDI bitmaps: only the shown round keeps its own (50 rounds of 40 browsed)", ok,
+           "GDI objects: start %d, at most %d (+%d), now %d" % (g[0], g[1], g[1] - g[0], g[2]) if len(g) == 3 else "no --browse line" if not ln else ln[0][-120:])
+
+
+def t_modelsize():
+    """w5a item 3: a models.txt shrink line that sets the size (custom 24 x 20): the picture is made and kept at that
+    size, not at the window's (32 x 32, the 24 x 20 picture read as 32 x 32: garbled). A planted models folder"""
+    T = folder("modelsize"); md = os.path.join(T, "models")
+    shutil.copytree(A.models, md)
+    mt = os.path.join(md, "models.txt"); t = open(mt, encoding="utf-8", newline="").read()
+    i = t.find("model %s" % A.model); j = t.find("\n", i)
+    open(mt, "w", encoding="utf-8", newline="").write(t[:j + 1] + "shrink size=2 cw=24 ch=20" + ("\r\n" if t[j - 1:j] == "\r" else "\n") + t[j + 1:])
+    ini = os.path.join(T, "voxup.ini"); s = open(ini, encoding="utf-8").read().replace("models = %s\n" % A.models, "models = %s\n" % md)
+    open(ini, "w", encoding="utf-8").write(s)
+    run(T, ["4", "--fake-draw", "100", "--draw", A.model, "2", "--keep"])
+    kt = os.path.join(T, "pick-selftest", "keep.txt"); k = open(kt, encoding="utf-8", errors="replace").read() if os.path.exists(kt) else ""
+    sz = [w for w in k.split() if "x" in w and w.replace("x", "").isdigit()]
+    ok = i >= 0 and sz[:1] == ["24x20"]
+    report("models.txt shrink line size=2 cw=24 ch=20: the picture is made and kept 24 x 20", ok, "kept: %s" % (sz[0] if sz else "nothing"))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -431,7 +479,7 @@ def t_keys():
     want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
             "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
             "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "V: the kept set", "hold B: the chosen one and the original swap",
-            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets")
+            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets", "H: the set report (report.html)", "T: the triage sheet (Esc closes it)")
     missing = [w for w in want if w not in line]
     q = os.path.join(T, "pick-selftest", "queue.txt")
     queued = os.path.exists(q) and "4" in open(q).read().split()
@@ -886,26 +934,39 @@ def round_rows(T, it=4, rd=0):
     return [l.split()[1:3] for l in open(rt, encoding="utf-8").read().splitlines() if len(l.split()) >= 3 and int(l.split()[0]) == rd]
 
 
+GY = ["--face", "guicy"]          # the GUICy face: the checks of S, P and T run in it too
+
+
+def face_name(face, name): return ("--face guicy: " if face else "") + name
+
+
 def t_sort():
     """S (Settings > Extras): a round of 4 whose drawings differ (noise of four strengths), S lists the pictures by the
-    guess, which is not the drawn order; Right then N twice throw out the first two shown, in that order"""
+    guess, which is not the drawn order; Right then N twice throw out the first two shown, in that order. In both faces"""
     try:
         import numpy as np
         from PIL import Image
     except ImportError:
         return report("S: best-guess order", None, "needs numpy + Pillow")
-    T = seeded("sort"); d4 = os.path.join(T, "pick-selftest", "004")
-    for i, (m, s) in enumerate(round_rows(T)):          # picture 1 the noisiest, picture 2 clean
-        amt = (70, 0, 45, 20)[i]
-        if not amt: continue
-        f = os.path.join(d4, "%s-s%s.png" % (m, s)); a = np.asarray(Image.open(f).convert("RGB")).astype(int)
-        Image.fromarray(np.clip(a + np.random.default_rng(i).integers(-amt, amt + 1, a.shape), 0, 255).astype(np.uint8)).save(f)
-    log = run(T, ["4", "--key", "83", "--key", "39", "--key", "78", "--key", "78"])
-    line = ([l.split("sorted by guess: ", 1)[1] for l in log.splitlines() if "[sort] " in l and "sorted by guess: " in l] or [""])[-1]
-    order = [int(w.split("(")[0]) for w in line.split()] if line else []
-    culled = [int(l.split("Picture ")[1].split()[0]) for l in log.splitlines() if "[pick] Picture " in l and " thrown out" in l]
-    ok = sorted(order) == [1, 2, 3, 4] and order != [1, 2, 3, 4] and culled == order[:2] and " ERR " not in log
-    report("S: best-guess order differs from the drawn order; Right and N follow it", ok, "order %s, N threw out %s" % (line or "none", culled))
+    def noisy(name):
+        T = seeded(name); d4 = os.path.join(T, "pick-selftest", "004")
+        for i, (m, s) in enumerate(round_rows(T)):          # picture 1 the noisiest, picture 2 clean
+            amt = (70, 0, 45, 20)[i]
+            if not amt: continue
+            f = os.path.join(d4, "%s-s%s.png" % (m, s)); a = np.asarray(Image.open(f).convert("RGB")).astype(int)
+            Image.fromarray(np.clip(a + np.random.default_rng(i).integers(-amt, amt + 1, a.shape), 0, 255).astype(np.uint8)).save(f)
+        return T, d4
+    first = None
+    for face in ([], GY):
+        T, d4 = noisy("sort_gy" if face else "sort")
+        log = run(T, ["4"] + face + ["--key", "83", "--key", "39", "--key", "78", "--key", "78"])
+        line = ([l.split("sorted by guess: ", 1)[1] for l in log.splitlines() if "[sort] " in l and "sorted by guess: " in l] or [""])[-1]
+        order = [int(w.split("(")[0]) for w in line.split()] if line else []
+        culled = [int(l.split("Picture ")[1].split()[0]) for l in log.splitlines() if "[pick] Picture " in l and " thrown out" in l]
+        ok = sorted(order) == [1, 2, 3, 4] and order != [1, 2, 3, 4] and culled == order[:2] and " ERR " not in log and (not face or "(GUICy face," in log)
+        report(face_name(face, "S: best-guess order differs from the drawn order; Right and N follow it"), ok, "order %s, N threw out %s" % (line or "none", culled))
+        if first is None: first = (T, d4, order)
+    T, d4, order = first
     # --guesseval (read only): a planted kept.txt naming the guess's first one, in a copy without the thrown-out ones
     G = os.path.join(T, "geval"); os.makedirs(os.path.join(G, "004"))
     rows = round_rows(T)
@@ -922,40 +983,51 @@ def t_sort():
 def t_pins():
     """P (Settings > Extras): round 1's picture 2 pinned while round 2 is shown; the pin is in pins.txt, kept over a
     round change and a new start, and a click on it shows round 1 with that picture chosen; P on it again takes it off;
-    pinned again and thrown out (N), it shows as gone, also after a new start"""
-    T = seeded("pins"); run(T, ["4", "--fake-draw", "100", "--draw", A.model, "3"])
+    pinned again and thrown out (N), it shows as gone, also after a new start. In both faces"""
+    for face in ([], GY): pins_run(face)
+
+
+def pins_run(face):
+    T = seeded("pins_gy" if face else "pins"); run(T, ["4", "--fake-draw", "100", "--draw", A.model, "3"])
     m, s = round_rows(T)[1]; pf = os.path.join(T, "pick-selftest", "004", "pins.txt")
     def line(log, what): return ([l.split(what, 1)[1] for l in log.splitlines() if "[selftest] " + what in l] or [""])[-1]
     def pins(): return open(pf, encoding="utf-8", newline="").read().split("\r\n") if os.path.exists(pf) else None
     pick2 = ["--key", "36", "--key", "39", "--key", "39"]          # Home: round 1; Right twice: picture 2
-    l1 = run(T, ["4"] + pick2 + ["--key", "80", "--key", "35"])    # P, then End: round 2 again
+    l1 = run(T, ["4"] + face + pick2 + ["--key", "80", "--key", "35"])    # P, then End: round 2 again
     want = "1: round 1 %s seed %s" % (m, s)
     ok1 = "Pinned: round 1, picture 2" in l1 and pins() == ["0 %s %s" % (m, s), ""] and line(l1, "pins: ") == want + " (there)" and line(l1, "round line: ").startswith("Round 2 of 2")
-    l2 = run(T, ["4", "--pin", "1"])
+    l2 = run(T, ["4"] + face + ["--pin", "1"])
     ok2 = "1 pin(s) loaded" in l2 and "Pin 1: round 1, picture 2 chosen." in l2 and line(l2, "round line: ").startswith("Round 1 of 2") and line(l2, "pins: ") == want + " (there)"
-    l3 = run(T, ["4"] + pick2 + ["--key", "80"])
+    l3 = run(T, ["4"] + face + pick2 + ["--key", "80"])
     ok3 = "Pin taken off: round 1, picture 2 (0 pinned)" in l3 and pins() == [""]
-    l4 = run(T, ["4"] + pick2 + ["--key", "80", "--key", "78"])
-    l5 = run(T, ["4", "--pin", "1"])
+    l4 = run(T, ["4"] + face + pick2 + ["--key", "80", "--key", "78"])
+    l5 = run(T, ["4"] + face + ["--pin", "1"])
     ok4 = "Pinned: round 1, picture 2" in l4 and line(l4, "pins: ") == want + " (gone)" and line(l5, "pins: ") == want + " (gone)" and "Pin 1 is gone" in l5
-    report("P: a pin kept over a round change and a new start, a click shows it, P takes it off, thrown out shows gone",
-           ok1 and ok2 and ok3 and ok4 and " ERR " not in l1 + l2 + l3 + l4 + l5, "pin %s, again %s, off %s, gone %s" % (ok1, ok2, ok3, ok4))
+    gy_ok = not face or all("(GUICy face," in l for l in (l1, l2, l3, l4, l5))
+    report(face_name(face, "P: a pin kept over a round change and a new start, a click shows it, P takes it off, thrown out shows gone"),
+           ok1 and ok2 and ok3 and ok4 and gy_ok and " ERR " not in l1 + l2 + l3 + l4 + l5, "pin %s, again %s, off %s, gone %s" % (ok1, ok2, ok3, ok4))
 
 
 def t_extras_off():
     """Settings > Extras off (pick.ini extra_sort=0, extra_pins=0): S and P only say so on the status line (no order, no
-    pin), and pick.ini keeps saying off; in the GUICy face (both on) they say they work in the Nuklear face for now"""
-    T = seeded("extras_off"); ini = os.path.join(T, "pick-selftest", "pick.ini")
-    open(ini, "ab").write(b"extra_sort=0\r\nextra_pins=0\r\n")
-    log = run(T, ["4", "--key", "83", "--key", "39", "--key", "80"])
-    after = open(ini, encoding="utf-8").read()
-    ok = ("Best-guess order is off in Settings > Extras." in log and "Pins are off in Settings > Extras." in log and "sorted by guess:" not in log
-          and not os.path.exists(os.path.join(T, "pick-selftest", "004", "pins.txt")) and "extra_sort=0" in after and "extra_pins=0" in after)
-    T2 = seeded("extras_gy"); lg = run(T2, ["4", "--face", "guicy", "--key", "83", "--key", "39", "--key", "80"])
-    ok_gy = "Best-guess order (S) works in the Nuklear face for now" in lg and "Pins (P) work in the Nuklear face for now" in lg
+    pin), and pick.ini keeps saying off; the same in the GUICy face. Left on (not written to pick.ini), the GUICy face
+    sorts and pins and never points to the other face"""
+    oks = []
+    for face in ([], GY):
+        T = seeded("extras_off_gy" if face else "extras_off"); ini = os.path.join(T, "pick-selftest", "pick.ini")
+        open(ini, "ab").write(b"extra_sort=0\r\nextra_pins=0\r\n")
+        log = run(T, ["4"] + face + ["--key", "83", "--key", "39", "--key", "80"])
+        after = open(ini, encoding="utf-8").read()
+        oks.append("Best-guess order is off in Settings > Extras." in log and "Pins are off in Settings > Extras." in log and "sorted by guess:" not in log
+                   and not os.path.exists(os.path.join(T, "pick-selftest", "004", "pins.txt")) and "extra_sort=0" in after and "extra_pins=0" in after
+                   and (not face or "(GUICy face," in log))
+    ok = oks[0] and oks[1]
+    T2 = seeded("extras_gy"); lg = run(T2, ["4"] + GY + ["--key", "83", "--key", "39", "--key", "80"])
+    ok_gy = ("sorted by guess: " in lg and "Pinned: round 1, picture " in lg and os.path.exists(os.path.join(T2, "pick-selftest", "004", "pins.txt"))
+             and "Nuklear face" not in lg and "(GUICy face," in lg)
     ini2 = open(os.path.join(T2, "pick-selftest", "pick.ini"), encoding="utf-8").read()
-    report("Extras off: S and P only say so; on (not written to pick.ini) in the GUICy face they point to the Nuklear face",
-           ok and ok_gy and "extra_" not in ini2, "off %s, GUICy %s" % (ok, ok_gy))
+    report("Extras off: S and P only say so (both faces); on (not written to pick.ini) the GUICy face sorts and pins",
+           ok and ok_gy and "extra_" not in ini2, "off %s, GUICy on %s" % (oks, ok_gy))
 
 
 def private_hits(html):
@@ -1029,49 +1101,54 @@ def t_triage():
     """T, the triage sheet (Settings > Extras): opens on the shown item; Right then Enter keeps its second best guess
     through the normal Keep: keep.txt and kept.txt name that seed and the game's data 004.png is byte-equal to a plain
     Keep of the same picture; --undo (Ctrl+Z's undo_any) takes it back; Down then Q queues the next item; End on a big
-    set holds pictures for the rows on screen only; off in Extras (and in the GUICy face) T only says so"""
-    import re
+    set holds pictures for the rows on screen only; off in Extras T only says so. In both faces"""
     src = seeded("triage_src")
     def copy(name):
         T = folder(name)
         shutil.copytree(os.path.join(src, "pick-selftest"), os.path.join(T, "pick-selftest"), ignore=shutil.ignore_patterns("selftest-game", "backup"), dirs_exist_ok=True)
         return T
-    T = copy("triage"); log = run(T, ["4", "--key", "84", "--key", "39", "--key", "13"]); shutil.copy(os.path.join(T, "shot.bmp"), os.path.join(T, "triage.bmp"))
+    for face in ([], GY): triage_run(face, copy)
+
+
+def triage_run(face, copy):
+    import re
+    g = "_gy" if face else ""
+    def go(T, keys): return run(T, ["4"] + face + keys)
+    T = copy("triage" + g); log = go(T, ["--key", "84", "--key", "39", "--key", "13"]); shutil.copy(os.path.join(T, "shot.bmp"), os.path.join(T, "triage.bmp"))
     m = re.search(r"\[triage\] Enter: 004 (\S+) seed (\d+) kept \(round 1, picture (\d+), best guess 2 of (\d+)\)", log)
     data = os.path.join(T, "pick-selftest", "selftest-game", "data", "004.png")
     kt = open(os.path.join(T, "pick-selftest", "keep.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(T, "pick-selftest", "keep.txt")) else ""
     kd = open(os.path.join(T, "pick-selftest", "004", "kept.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(T, "pick-selftest", "004", "kept.txt")) else ""
     same = False
     if m:
-        R = copy("triage_ref"); run(R, ["4", "--keep-pick", m.group(3), "--keep"])
+        R = copy("triage_ref" + g); run(R, ["4", "--keep-pick", m.group(3), "--keep"])
         ref = os.path.join(R, "pick-selftest", "selftest-game", "data", "004.png")
         same = os.path.exists(data) and os.path.exists(ref) and sha(data) == sha(ref)
-    ok1 = bool(m) and "[triage] open: " in log and ("seed %s " % m.group(2)) in kt and (" seed %s (round 1" % m.group(2)) in kd and same and " ERR " not in log
-    report("T: Enter keeps the chosen best guess through Keep (keep.txt, kept.txt, data 004.png = a plain Keep of it)", ok1,
+    ok1 = bool(m) and "[triage] open: " in log and ("seed %s " % m.group(2)) in kt and (" seed %s (round 1" % m.group(2)) in kd and same and " ERR " not in log and (not face or "(GUICy face," in log)
+    report(face_name(face, "T: Enter keeps the chosen best guess through Keep (keep.txt, kept.txt, data 004.png = a plain Keep of it)"), ok1,
            "kept %s, equal to a plain Keep %s" % (m.group(0).split("Enter: ")[1] if m else "nothing", same))
-    U = copy("triage_undo"); lu = run(U, ["4", "--key", "84", "--key", "13", "--undo"])
+    U = copy("triage_undo" + g); lu = go(U, ["--key", "84", "--key", "13", "--undo"])
     du = os.path.join(U, "pick-selftest", "selftest-game", "data", "004.png")
     ku = open(os.path.join(U, "pick-selftest", "keep.txt"), encoding="utf-8").read() if os.path.exists(os.path.join(U, "pick-selftest", "keep.txt")) else ""
     ok2 = "[triage] Enter: 004 " in lu and "keep is undone" in lu and not os.path.exists(du) and "UNDONE" in ku and not os.path.exists(os.path.join(U, "pick-selftest", "004", "kept.txt"))
-    Q = copy("triage_q"); lq = run(Q, ["4", "--key", "84", "--key", "40", "--key", "81"])
+    Q = copy("triage_q" + g); lq = go(Q, ["--key", "84", "--key", "40", "--key", "81"])
     mq = re.search(r"\[triage\] Q: (\d+) on the queue", lq)
     qf = os.path.join(Q, "pick-selftest", "queue.txt")
     ok3 = bool(mq) and int(mq.group(1)) != 4 and os.path.exists(qf) and str(int(mq.group(1))) in open(qf).read().split()
-    report("T: undo takes the keep back; Down then Q queues the next item", ok2 and ok3, "undo %s, queue %s" % (ok2, mq.group(1) if mq else None))
-    G = copy("triage_gdi"); lg = run(G, ["4", "--key", "84", "--key", "35"])
+    report(face_name(face, "T: undo takes the keep back; Down then Q queues the next item"), ok2 and ok3, "undo %s, queue %s" % (ok2, mq.group(1) if mq else None))
+    G = copy("triage_gdi" + g); lg = go(G, ["--key", "84", "--key", "35"])
     rows = re.findall(r"\[triage\] rows (\d+)-(\d+) of (\d+) on screen: (\d+) pictures held \(at most (\d+)\)", lg)
     last = rows[-1] if rows else None
     ok4 = bool(last) and len(rows) >= 2 and int(last[1]) == int(last[2]) and int(last[2]) > 100 and int(last[3]) <= int(last[4]) and int(last[0]) > 1
-    O = copy("triage_off"); open(os.path.join(O, "pick-selftest", "pick.ini"), "ab").write(b"extra_triage=0\r\n")
-    lo = run(O, ["4", "--key", "84"])
-    lgy = run(copy("triage_gy"), ["4", "--face", "guicy", "--key", "84"])
-    ok5 = "The triage sheet is off in Settings > Extras." in lo and "[triage] open" not in lo and "The triage sheet (T) works in the Nuklear face for now" in lgy and "[triage] open" not in lgy
-    report("T: only the rows on screen hold pictures (End on a big set); off in Extras or in the GUICy face T only says so", ok4 and ok5,
-           "last %s, off/GUICy %s" % ("rows %s-%s of %s: %s held (at most %s)" % last if last else "none", ok5))
+    O = copy("triage_off" + g); open(os.path.join(O, "pick-selftest", "pick.ini"), "ab").write(b"extra_triage=0\r\n")
+    lo = go(O, ["--key", "84"])
+    ok5 = "The triage sheet is off in Settings > Extras." in lo and "[triage] open" not in lo and "Nuklear face" not in lg + lo and (not face or "(GUICy face," in lg + lo)
+    report(face_name(face, "T: only the rows on screen hold pictures (End on a big set); off in Extras T only says so"), ok4 and ok5,
+           "last %s, off %s" % ("rows %s-%s of %s: %s held (at most %s)" % last if last else "none", ok5))
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "modelsize": t_modelsize, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
           "sort": t_sort, "pins": t_pins, "extras": t_extras_off,

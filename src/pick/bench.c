@@ -23,7 +23,7 @@ static void bn_check(int *same, int *differ) {
     for (i = 0; i < R->n; i++) {
         Shot *s = &R->s[i]; ShrinkOpt oo; int fw, fh, W, H; ShrinkCtx cx; const unsigned char *fp;
         if (s->st != ST_DONE || !s->drw || !s->res) continue;
-        fp = shot_shrink_args(s, &S.opt, &oo, &fw, &fh, &cx); shrink_size(&S.opt, 16, 16, &W, &H);
+        fp = shot_shrink_args(s, &S.opt, &oo, &fw, &fh, &cx); shrink_size(&oo, fw, fh, &W, &H);     /* as reshape_one */
         if (shrink(&cx, s->drw, s->dw, s->dh, fp, fw, fh, &oo, out) && s->rw == W && s->rh == H && !memcmp(out, s->res, (size_t)W * H * 4)) (*same)++; else (*differ)++;
     }
 }
