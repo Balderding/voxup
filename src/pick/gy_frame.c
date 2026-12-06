@@ -70,7 +70,7 @@ static void gyf_left(void) {
     }
     {   /* the item: the one before, the list (typing in the open list finds too), the next one */
         static int fit[512]; int n = 0, sel = -1, was;
-        for (i = 0; i < S.nlist; i++) if (item_fits(S.list[i]) || i == S.pos) { if (i == S.pos) sel = n; fit[n++] = i; }
+        fits_sync(); for (i = 0; i < S.nlist; i++) if (fit_cached(S.list[i]) || i == S.pos) { if (i == S.pos) sel = n; fit[n++] = i; }
         was = sel;
         gy_row(3, (float[]){ 30, 0, 30 });
         if (gyf_btn("<##item", 0, !busy)) step_item(-1);

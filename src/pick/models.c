@@ -241,31 +241,83 @@ static const unsigned char *shot_shrink_args(const Shot *s, const ShrinkOpt *o, 
     outline_for(oo, s->src);
     return fit_for(s->src, oo, fw, fh);
 }
+/* the drawings' cut-outs (shrink.h ShrinkCut, w5c 2026-12-05): a settings change cuts each drawing out once, not on
+   every change. Keyed on the drawing's load number (Shot.dseq, never used again for another drawing, so a drawing
+   freed and another read to the same address never finds the old one). At most CUT_N kept and CUT_MAX bytes; the one
+   used longest ago goes first. A job takes its entry out while it shrinks and puts it back after (CUT_LOCK) */
+#define CUT_N 48
+#define CUT_MAX ((size_t)128 << 20)
+static struct { LONG dseq; unsigned used; ShrinkCut c; } CUTS[CUT_N];
+static SRWLOCK CUT_LOCK = SRWLOCK_INIT; static volatile LONG CUT_SEQ; static unsigned CUT_TICK;
+static void cut_take(LONG dseq, ShrinkCut *c) {
+    int i; memset(c, 0, sizeof *c);
+    if (!dseq) return;
+    AcquireSRWLockExclusive(&CUT_LOCK);
+    for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq == dseq) { *c = CUTS[i].c; memset(&CUTS[i], 0, sizeof CUTS[i]); break; }
+    ReleaseSRWLockExclusive(&CUT_LOCK);
+}
+static void cut_put(LONG dseq, ShrinkCut *c) {
+    int i, at = -1; size_t total = c->ok ? (size_t)c->cw * c->chh * 4 : 0;
+    if (!dseq || total > CUT_MAX) { free(c->crop); return; }
+    AcquireSRWLockExclusive(&CUT_LOCK);
+    for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq == dseq) { free(CUTS[i].c.crop); memset(&CUTS[i], 0, sizeof CUTS[i]); }     /* never two */
+    for (;;) {      /* room: a free entry and the bytes, else the one used longest ago dropped */
+        int old = -1; size_t have = 0;
+        for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq) { have += CUTS[i].c.ok ? (size_t)CUTS[i].c.cw * CUTS[i].c.chh * 4 : 0; if (old < 0 || CUTS[i].used < CUTS[old].used) old = i; } else if (at < 0) at = i;
+        if (at >= 0 && have + total <= CUT_MAX) break;
+        free(CUTS[old].c.crop); memset(&CUTS[old], 0, sizeof CUTS[old]); at = -1;
+    }
+    CUTS[at].dseq = dseq; CUTS[at].used = ++CUT_TICK; CUTS[at].c = *c;
+    ReleaseSRWLockExclusive(&CUT_LOCK);
+}
 static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
     unsigned char *out; int W, H;      /* its own buffer: the reshaper and the drawing thread both come here (review A1) */
     if (!s->drw) {
         char p[MAX_PATH]; int n; shotpath(item, s, 0, p, sizeof p);
+        InterlockedIncrement(&BN_DRWLOAD);
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
+        s->dseq = InterlockedIncrement(&CUT_SEQ);
     }
-    { ShrinkOpt oo; int fw, fh; ShrinkCtx cx; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh, &cx);
+    { ShrinkOpt oo; int fw, fh; ShrinkCtx cx; ShrinkCut kc; LONG dseq = s->dseq; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh, &cx);
       shrink_size(&oo, fw, fh, &W, &H);      /* as shrink() works it out: after the model's own keys (a shrink line may set size / cw / ch) and fit_for (w5a) */
       out = xmalloc(128 * 128 * 4);
+      cut_take(dseq, &kc); cx.cut = dseq ? &kc : NULL;
       if (shrink(&cx, s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen, &cx); else s->gen = gen;
+      cut_put(dseq, &kc);
       free(out); }
 }
 /* the reshaper's thread: its item is fixed when it starts (never S.item, which choose() changes), and stop_reshape
    waits for it to end before the rounds it works on are freed (review A2) */
 static HANDLE RS_TH; static int RS_ITEM;
+/* the drawings kept in memory: the shown round's, and the round shown before it up to RS_PREV_MAX bytes, so going
+   back to it reads none again (w5c); the rest freed. RS_LAST / RS_PREV: the rounds the reshaper saw shown last */
+#define RS_PREV_MAX ((size_t)128 << 20)
+static int RS_LAST = -1, RS_PREV = -1, RS_FOR = -1;
+static void cut_keep_only(void) {     /* the kept cut-outs of drawings no longer in memory dropped */
+    int i, r, j;
+    AcquireSRWLockExclusive(&CUT_LOCK);
+    for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq) {
+        int held = 0;
+        for (r = 0; r < S.nr && !held; r++) for (j = 0; j < S.r[r].n && !held; j++) held = S.r[r].s[j].drw && S.r[r].s[j].dseq == CUTS[i].dseq;
+        if (!held) { free(CUTS[i].c.crop); memset(&CUTS[i], 0, sizeof CUTS[i]); }
+    }
+    ReleaseSRWLockExclusive(&CUT_LOCK);
+}
 static DWORD WINAPI rs_worker(LPVOID arg) {
     (void)arg;
     for (;;) {
-        ShrinkOpt o; LONG gen; int cur, i, r, did = 0, item = RS_ITEM;
+        ShrinkOpt o; LONG gen; int cur, i, r, did = 0, item = RS_ITEM; size_t prev = 0;
         EnterCriticalSection(&S.cs); o = S.opt; gen = S.optgen; cur = S.cur; LeaveCriticalSection(&S.cs);
         if (S.rs_abort) break;
-        for (r = 0; r < S.nr; r++) if (r != cur) for (i = 0; i < S.r[r].n; i++) {     /* only the shown round's drawings kept */
+        if (RS_FOR != item) { RS_FOR = item; RS_LAST = RS_PREV = -1; }
+        if (cur != RS_LAST) { RS_PREV = RS_LAST; RS_LAST = cur; }
+        for (r = 0; r < S.nr; r++) if (r != cur) for (i = 0; i < S.r[r].n; i++) {     /* the shown round's drawings kept, and the one before's */
             Shot *s = &S.r[r].s[i];
-            if (s->drw && s->st != ST_DRAW && !(S.busy && r == S.drawing_round)) { stbi_image_free(s->drw); s->drw = NULL; }
+            if (s->drw && s->st != ST_DRAW && !(S.busy && r == S.drawing_round)) {
+                if (r == RS_PREV && prev + (size_t)s->dw * s->dh * 3 <= RS_PREV_MAX) { prev += (size_t)s->dw * s->dh * 3; continue; }
+                EnterCriticalSection(&S.cs); stbi_image_free(s->drw); s->drw = NULL; LeaveCriticalSection(&S.cs); }
         }
+        cut_keep_only();
         if (cur < S.nr) for (i = 0; i < S.r[cur].n; i++) {
             Shot *s = &S.r[cur].s[i];
             if (S.rs_abort || S.optgen != gen || S.cur != cur) break;

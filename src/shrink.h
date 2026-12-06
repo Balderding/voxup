@@ -68,11 +68,21 @@ typedef struct {
 /* one shrink job's own state: what it reads besides the settings (the palette) and what it found (the grid). The shrinks
    run on three threads (the reshaper, the drawing, the window): each job has its own, nothing of it is shared (MCP
    review 12-02, item 10; before, these were globals and shrink_grid_info gave whichever thread ran last) */
+/* a drawing's cut-out kept between shrinks (w5c, 2026-12-05): a settings change shrinks every drawing again, and only
+   bg_dist, magenta and flood change its cut-out. Owned by the caller, zeroed at first; shrink() fills it and uses it
+   again while the drawing (the same pointer and size) and those three are the same. The caller frees crop when the
+   drawing's memory goes (another drawing may come to the same address) */
+typedef struct {
+    const unsigned char *drw; int dw, dh, bg_dist, magenta, flood;   /* what it was cut from */
+    int ok;                                  /* 1 the crop below; 0 nothing to cut out */
+    unsigned char *crop; int cw, chh;        /* the cut-out's covered box, RGBA */
+} ShrinkCut;
 typedef struct {
     unsigned char pal[256 * 3]; int npal;    /* in: the palette C_PALETTE maps to (RGB triples, at most 256) (B8) */
     double grid_cx, grid_cy; int grid_stars; /* out, M_GRID: the drawing's own pixel cell found, x and y, in its pixels,
                                                 and how clearly (1 to 3; 0 = no grid found, Majority was used; -1 = this
                                                 job did not snap to a grid) */
+    ShrinkCut *cut;                          /* in/out: when set, the drawing's cut-out kept (ShrinkCut); NULL: cut out afresh */
 } ShrinkCtx;
 void shrink_ctx_init(ShrinkCtx *cx);                                          /* no palette, no grid */
 void shrink_ctx_palette(ShrinkCtx *cx, const unsigned char *rgb, int n);      /* the palette C_PALETTE maps to */

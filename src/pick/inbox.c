@@ -32,6 +32,7 @@ static void imp_refresh(void) {           /* imported.txt read again when it cha
         sz = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow; tm = ((ULONGLONG)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime; }
     if (!IMP.names || strcmp(IMP.path, p) || IMP.size != sz || IMP.time != tm) {
         char *t = sz ? read_all(p, NULL) : NULL, *l; Buf b = { 0 };
+        BN_IMPREAD += sz != 0;
         buf_str(&b, "\n");
         if (t) for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) { char *tab = strchr(l, '\t'); if (tab) *tab = 0; buf_str(&b, l); buf_str(&b, "\n"); }
         buf_add(&b, "", 1); free(t);
@@ -45,6 +46,22 @@ static int imp_has(const char *name) {   /* in imported.txt as last read (imp_re
     return IMP.names && strstr(IMP.names, key) != NULL;
 }
 static int inbox_seen(const char *name) { imp_refresh(); return imp_has(name); }   /* taken or refused before: never again */
+/* a line added to imported.txt (path p) for name: the copy in memory gets the name too, when it was the file as it
+   stood just before (same path, size and time); else the next imp_refresh reads the file (w5c: it was read again
+   after every picture taken) */
+static void imp_append(const char *p, const char *line, const char *name) {
+    WIN32_FILE_ATTRIBUTE_DATA fa; ULONGLONG sz = 0, tm = 0; int fresh;
+    if (GetFileAttributesExA(p, GetFileExInfoStandard, &fa)) {
+        sz = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow; tm = ((ULONGLONG)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime; }
+    fresh = !IMP_NOCACHE && IMP.names && !strcmp(IMP.path, p) && IMP.size == sz && IMP.time == tm;
+    append_line(p, line);
+    if (!fresh || !GetFileAttributesExA(p, GetFileExInfoStandard, &fa)) return;
+    {   size_t a = strlen(IMP.names), b = strlen(name), i; char *t = realloc(IMP.names, a + b + 2);
+        if (!t) { free(IMP.names); IMP.names = NULL; return; }
+        for (i = 0; i < b; i++) t[a + i] = (char)tolower((unsigned char)name[i]);
+        t[a + b] = '\n'; t[a + b + 1] = 0; IMP.names = t;
+        IMP.size = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow; IMP.time = ((ULONGLONG)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime; }
+}
 /* how long ago a file was last written, in seconds (-1: not there). A sent file younger than INBOX_SETTLE may still
    be being copied (pixelhunter copies the licence, then the picture, not atomically): it waits. A broken one is
    refused for good only when older than INBOX_GIVEUP; until then it waits too (review 12-02). */
@@ -122,7 +139,7 @@ static int inbox_licence(const char *licpath, char *why, size_t n) {
     snprintf(why, n, "its licence \"%s\" is not CC0, CC-BY, OGA-BY or Public Domain", val); return 0;
 }
 static int inbox_take(void) {
-    char pat[MAX_PATH], src[MAX_PATH], dst[MAX_PATH], seenp[MAX_PATH], line[MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h; int taken = 0;
+    char pat[MAX_PATH], src[MAX_PATH], dst[MAX_PATH], seenp[MAX_PATH], line[MAX_PATH + 64]; WIN32_FIND_DATAA fd; HANDLE h; int taken = 0, kfrom = 0;     /* kfrom: every number below it is taken (w5c: each picture searched from 0) */
     mkdirs(INBOX_IN); mkdirs(INBOX_SPR); snprintf(dst, sizeof dst, "%s\\licences", INBOX_SET); mkdirs(dst);
     snprintf(seenp, sizeof seenp, "%s\\imported.txt", INBOX_SET);
     snprintf(pat, sizeof pat, "%s\\*.*", INBOX_IN);
@@ -139,25 +156,26 @@ static int inbox_take(void) {
                 vlog(VLOG_INFO, "inbox", "%s: waits: written moments ago (it may still be being copied)", src); continue; } }
         if (L < 4 || _stricmp(fd.cFileName + L - 4, ".png")) {
             vlog(VLOG_WARN, "inbox", "%s: not taken: voxup takes .png pictures only", src);
-            snprintf(line, sizeof line, "%s\trefused: not a .png", fd.cFileName); append_line(seenp, line); continue; }
+            snprintf(line, sizeof line, "%s\trefused: not a .png", fd.cFileName); imp_append(seenp, line, fd.cFileName); continue; }
         if (!(d = load_rgba(src, &w, &hh))) {
             if (file_age(src) < INBOX_GIVEUP) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: it cannot be read (it may still be being copied)", src); continue; }
             vlog(VLOG_WARN, "inbox", "%s: not taken: not a picture voxup can read", src);
-            snprintf(line, sizeof line, "%s\trefused: unreadable", fd.cFileName); append_line(seenp, line); continue; }
+            snprintf(line, sizeof line, "%s\trefused: unreadable", fd.cFileName); imp_append(seenp, line, fd.cFileName); continue; }
         stbi_image_free(d);
         if (w != 16 || hh != 16) {
             vlog(VLOG_WARN, "inbox", "%s: not taken: it is %d x %d; the window works with 16 x 16 originals", src, w, hh);
-            snprintf(line, sizeof line, "%s\trefused: %d x %d", fd.cFileName, w, hh); append_line(seenp, line); continue; }
+            snprintf(line, sizeof line, "%s\trefused: %d x %d", fd.cFileName, w, hh); imp_append(seenp, line, fd.cFileName); continue; }
         {   char lp[MAX_PATH], why[300]; int lk;      /* the licence lock: before anything is copied */
             snprintf(lp, sizeof lp, "%s\\%.*s.LICENSE.txt", INBOX_IN, (int)(L - 4), fd.cFileName);
             lk = inbox_licence(lp, why, sizeof why);
             if (lk == -1) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: %s (it is taken when the licence arrives)", src, why); continue; }
             if (lk == -2 && file_age(lp) < INBOX_GIVEUP) { vlog(VLOG_WARN, "inbox", "%s: not taken yet: %s (it may still be being copied)", src, why); continue; }
             if (lk <= 0) { vlog(VLOG_WARN, "inbox", "%s: not taken: %s", src, why);
-                       snprintf(line, sizeof line, "%s\trefused: licence: %s", fd.cFileName, why); append_line(seenp, line); continue; }
+                       snprintf(line, sizeof line, "%s\trefused: licence: %s", fd.cFileName, why); imp_append(seenp, line, fd.cFileName); continue; }
             vlog(VLOG_INFO, "inbox", "%s: licence %s", fd.cFileName, why); snprintf(licwhy, sizeof licwhy, "%s", why);
         }
-        for (k = 0; k < 512; k++) { snprintf(dst, sizeof dst, "%s\\%03d.png", INBOX_SPR, k); if (!exists(dst)) break; }
+        for (k = kfrom; k < 512; k++) { snprintf(dst, sizeof dst, "%s\\%03d.png", INBOX_SPR, k); BN_PROBE++; if (!exists(dst)) break; }
+        kfrom = k;
         if (k == 512) { vlog(VLOG_WARN, "inbox", "%s: not taken: the inbox set is full (512 pictures)", src); break; }
         if (!CopyFileA(src, dst, TRUE)) { vlog(VLOG_ERR, "inbox", "could not copy %s to %s: %s", src, dst, vlog_errno()); continue; }
         snprintf(title, sizeof title, "%.*s", (int)(L - 4), fd.cFileName);
@@ -167,7 +185,7 @@ static int inbox_take(void) {
         snprintf(src, sizeof src, "%s\\%.*s.LICENSE.txt", INBOX_IN, (int)(L - 4), fd.cFileName);
         snprintf(dst, sizeof dst, "%s\\licences\\%03d.LICENSE.txt", INBOX_SET, k);
         if (exists(src) && !CopyFileA(src, dst, FALSE)) vlog(VLOG_WARN, "inbox", "could not copy the licence %s: %s", src, vlog_errno());
-        snprintf(line, sizeof line, "%s\ttaken as %03d, licence %s", fd.cFileName, k, licwhy); append_line(seenp, line);
+        snprintf(line, sizeof line, "%s\ttaken as %03d, licence %s", fd.cFileName, k, licwhy); imp_append(seenp, line, fd.cFileName);
         vlog(VLOG_INFO, "inbox", "took %s as %03d \"%s\"", fd.cFileName, k, title); taken++;
     } while (FindNextFileA(h, &fd));
     FindClose(h);

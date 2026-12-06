@@ -133,10 +133,10 @@ static int gui_frame(struct nk_context *ctx, int W, int H) {
         if (button(ctx, "<", 0, !busy)) step_item(-1);
         snprintf(lab, sizeof lab, "%03d %s%s%s", S.item, S.name[S.item], S.kept[S.item] ? "  (kept)" : "", queued(S.item) ? "  (queued)" : "");
         if (!busy && nk_combo_begin_label(ctx, lab, nk_vec2(300, 520))) {
-            nk_layout_row_dynamic(ctx, 22, 1);
+            nk_layout_row_dynamic(ctx, 22, 1); fits_sync();
             for (i = 0; i < S.nlist; i++) {
                 int k = S.list[i]; char l[96];
-                if (!item_fits(k)) continue;
+                if (!fit_cached(k)) continue;
                 snprintf(l, sizeof l, "%03d %s%s%s", k, S.name[k], S.kept[k] ? "  (kept)" : "", queued(k) ? "  (queued)" : "");
                 if (nk_combo_item_label(ctx, l, NK_TEXT_LEFT)) choose(i);
             }

@@ -44,8 +44,9 @@ wait:
     return 0;
 }
 /* the item's picture for the models, 1024 x 1024 RGB (the caller frees it): what Draw from says (our tool's 128 x 128
-   enlarged sprite, the upright picture, or the original), its box 70% of a magenta square; also written as NNN\in.png */
-static unsigned char *make_input(int item) {
+   enlarged sprite, the upright picture, or the original), its box 70% of a magenta square; also written as NNN\in.png.
+   keep: given, it gets that PNG's bytes (the caller frees keep->p), so the upload never encodes it again (w5c) */
+static unsigned char *make_input_png(int item, Buf *keep) {
     char p[MAX_PATH]; size_t len; char *raw = NULL; int w, h, x0, y0, x1, y1, cw, ch, nw, nh, ox, oy, x, y;
     unsigned char *pic; Buf png = { 0 }; double f;
     if (S.from == FROM_UP && S.has_up && !S.up_hand) {
@@ -81,11 +82,12 @@ static unsigned char *make_input(int item) {
         for (c = 0; c < 3; c++) o[c] = (unsigned char)((q[c] * q[3] + o[c] * (255 - q[3]) + 127) / 255);
     }
     free(raw);
-    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
+    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3); InterlockedIncrement(&BN_PNGENC);
     itemdir(item, p, sizeof p); mkdirs(p); strcat(p, "\\in.png"); write_all(p, png.p, png.n);
-    free(png.p);
+    if (keep) *keep = png; else free(png.p);
     return pic;
 }
+static unsigned char *make_input(int item) { return make_input_png(item, NULL); }
 /* the picture sent to ComfyUI: sent again whenever it is another picture. Its key is the picture itself (a hash of the
    1024 x 1024 pixels), not the item's number: the inbox set's 005 is not the game's 005, and an upright Remake or
    another Draw from gives another picture too (review 12-03, w1a item 1). choose() and inbox_show() forget it as well */
@@ -97,20 +99,19 @@ static unsigned long long pic_hash(const unsigned char *p, size_t n) {
 }
 static int upload_input(int item) {
     char hdr[200], bnd[40], nm[64]; unsigned char *pic; Buf png = { 0 }, body = { 0 }, res = { 0 }; int code; unsigned long long h;
-    if (!(pic = make_input(item))) return 0;
+    if (!(pic = make_input_png(item, &png))) return 0;
     h = pic_hash(pic, 1024 * 1024 * 3);
     if (S.upitem == item && S.uphash == h && S.upname[0]) {
-        free(pic);
+        free(pic); free(png.p);
         vlog(VLOG_INFO, "upload", "%03d (%s, from %s): the same picture as last time, not sent again", item, INBOX_ON ? "inbox set" : "game set", FROM_NAMES[S.from]);
         return 1;
     }
     if (TEST_FAKEUP) {
-        free(pic); snprintf(S.upname, sizeof S.upname, "voxup_%03d.png", item); S.upitem = item; S.uphash = h;
+        free(pic); free(png.p); snprintf(S.upname, sizeof S.upname, "voxup_%03d.png", item); S.upitem = item; S.uphash = h;
         vlog(VLOG_INFO, "upload", "%03d (%s, from %s): sent, picture %016llx", item, INBOX_ON ? "inbox set" : "game set", FROM_NAMES[S.from], h);
         return 1;
     }
-    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
-    free(pic);
+    free(pic);     /* png: in.png's bytes, made once (make_input_png) */
     snprintf(bnd, sizeof bnd, "voxupBoundary%08x", (unsigned)GetTickCount());
     snprintf(nm, sizeof nm, "voxup_%03d.png", item);
     buf_str(&body, "--"); buf_str(&body, bnd); buf_str(&body, "\r\nContent-Disposition: form-data; name=\"image\"; filename=\""); buf_str(&body, nm);

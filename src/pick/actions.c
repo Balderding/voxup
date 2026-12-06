@@ -10,10 +10,14 @@ static int item_tilted(int k) {
     }
     return S.tilt[k];
 }
-static int queued(int k) { int i; for (i = 0; i < S.nq; i++) if (S.queue[i] == k) return 1; return 0; }
+/* the queue as a set (INQ), kept with S.queue where it changes (queue_load, _toggle, _add_fits, _tick); FIT_QV counts
+   those changes, for the Find answers kept below (w5c: queued() went through the queue, up to 512 x 512 a frame) */
+static unsigned char INQ[512]; static unsigned FIT_QV;
+static int queued(int k) { int i; if (k >= 0 && k < 512) return INQ[k]; for (i = 0; i < S.nq; i++) if (S.queue[i] == k) return 1; return 0; }
 static int item_fits(int k) {
     char f[48], *w, num[8], num3[8], nm[48]; int i;
     if (!S.find[0]) return 1;
+    BN_FIT++;
     snprintf(f, sizeof f, "%s", S.find); for (i = 0; f[i]; i++) f[i] = (char)tolower((unsigned char)f[i]);
     snprintf(num, sizeof num, "%d", k); snprintf(num3, sizeof num3, "%03d", k);
     snprintf(nm, sizeof nm, "%s", S.name[k]); for (i = 0; nm[i]; i++) nm[i] = (char)tolower((unsigned char)nm[i]);
@@ -28,7 +32,27 @@ static int item_fits(int k) {
     return 1;
 }
 static int shown_order(int *ord, int *rank);     /* below: the grid's order (S: best guess first) */
-static int count_fits(void) { int i, n = 0; for (i = 0; i < S.nlist; i++) n += item_fits(S.list[i]); return n; }
+/* the Find box's answers per item, kept while what they depend on is the same: the words, the item list, the names,
+   the kept marks and the queue (FIT_QV). A tilt mark only ever goes from "not measured" to what item_tilted measures,
+   so it changes no answer. fits_sync() before a pass over the list; fit_cached(k) is item_fits(k) (w5c: every frame
+   worked each item's answer out, with snprintf and strtok, twice in GUICy) */
+static struct { int valid, nlist, count; unsigned qv; char find[48]; int list[512]; unsigned char kept[512]; char name[512][48]; unsigned char have[512], ok[512]; } FC;
+static void fits_sync(void) {
+    if (FC.valid && FC.qv == FIT_QV && FC.nlist == S.nlist && !strcmp(FC.find, S.find) && !memcmp(FC.list, S.list, sizeof(int) * (size_t)S.nlist) &&
+        !memcmp(FC.kept, S.kept, sizeof FC.kept) && !memcmp(FC.name, S.name, sizeof FC.name)) return;
+    FC.valid = 1; FC.qv = FIT_QV; FC.nlist = S.nlist; memcpy(FC.find, S.find, sizeof FC.find); memcpy(FC.list, S.list, sizeof FC.list);
+    memcpy(FC.kept, S.kept, sizeof FC.kept); memcpy(FC.name, S.name, sizeof FC.name); memset(FC.have, 0, sizeof FC.have); FC.count = -1;
+}
+static int fit_cached(int k) {
+    if (k < 0 || k >= 512) return item_fits(k);
+    if (!FC.have[k]) { FC.ok[k] = (unsigned char)item_fits(k); FC.have[k] = 1; }
+    return FC.ok[k];
+}
+static int count_fits(void) {
+    int i, n = 0; fits_sync();
+    if (FC.count < 0) { for (i = 0; i < S.nlist; i++) n += fit_cached(S.list[i]); FC.count = n; }
+    return FC.count;
+}
 static void step_item(int dir) {        /* the next / earlier item the filter lets through */
     int i, p = S.pos;
     for (i = 0; i < S.nlist; i++) { p = (p + dir + S.nlist) % S.nlist; if (item_fits(S.list[p])) { choose(p); return; } }
@@ -52,17 +76,18 @@ static void queue_save(void) {
     snprintf(p, sizeof p, "%s\\queue.txt", WORK); write_all(p, b.p ? (char *)b.p : "", b.n); free(b.p);
 }
 static void queue_load(void) {
-    char p[MAX_PATH], *t, *l; snprintf(p, sizeof p, "%s\\queue.txt", WORK); S.nq = 0;
+    char p[MAX_PATH], *t, *l; snprintf(p, sizeof p, "%s\\queue.txt", WORK); S.nq = 0; memset(INQ, 0, sizeof INQ); FIT_QV++;
     if (!(t = read_all(p, NULL))) return;
-    for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) { int k = atoi(l); if (k >= 0 && k < 512 && S.nq < 512 && !queued(k)) S.queue[S.nq++] = k; }
+    for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) { int k = atoi(l); if (k >= 0 && k < 512 && S.nq < 512 && !queued(k)) { S.queue[S.nq++] = k; INQ[k] = 1; } }
     free(t);
 }
 static void queue_toggle(int k) {
     int i;
-    for (i = 0; i < S.nq; i++) if (S.queue[i] == k) { memmove(S.queue + i, S.queue + i + 1, sizeof(int) * (size_t)(S.nq - i - 1)); S.nq--; queue_save(); status("%03d taken off the queue (%d left).", k, S.nq); return; }
-    if (S.nq < 512) { S.queue[S.nq++] = k; queue_save(); status("%03d is on the queue (%d): Run queue draws a round of each.", k, S.nq); }
+    FIT_QV++;
+    for (i = 0; i < S.nq; i++) if (S.queue[i] == k) { memmove(S.queue + i, S.queue + i + 1, sizeof(int) * (size_t)(S.nq - i - 1)); S.nq--; if (k >= 0 && k < 512) INQ[k] = 0; queue_save(); status("%03d taken off the queue (%d left).", k, S.nq); return; }
+    if (S.nq < 512) { S.queue[S.nq++] = k; if (k >= 0 && k < 512) INQ[k] = 1; queue_save(); status("%03d is on the queue (%d): Run queue draws a round of each.", k, S.nq); }
 }
-static void queue_add_fits(void) { int i, n = 0; for (i = 0; i < S.nlist; i++) { int k = S.list[i]; if (item_fits(k) && !queued(k) && S.nq < 512) { S.queue[S.nq++] = k; n++; } } queue_save(); status("%d item(s) put on the queue (%d on it).", n, S.nq); }
+static void queue_add_fits(void) { int i, n = 0; for (i = 0; i < S.nlist; i++) { int k = S.list[i]; if (item_fits(k) && !queued(k) && S.nq < 512) { S.queue[S.nq++] = k; if (k >= 0 && k < 512) INQ[k] = 1; n++; } } FIT_QV++; queue_save(); status("%d item(s) put on the queue (%d on it).", n, S.nq); }
 /* the main loop, when nothing draws: the next queued item's round. An item leaves the queue only when its round has
    started; when one cannot start, the queue stops and says why, the item still first on it (review A5) */
 static void queue_tick(void) {
@@ -74,7 +99,7 @@ static void queue_tick(void) {
     if (i == S.nlist) { S.qrun = 0; status("Queue stopped: %03d is not one of the items voxup shows (voxup.ini items = and skip =): take it off the queue (Q on it), then R to go on.", k); return; }
     if (S.list[S.pos] != k) choose(i);
     nr0 = S.nr; start_round();
-    if (S.nr > nr0) { memmove(S.queue, S.queue + 1, sizeof(int) * (size_t)(S.nq - 1)); S.nq--; queue_save(); return; }
+    if (S.nr > nr0) { memmove(S.queue, S.queue + 1, sizeof(int) * (size_t)(S.nq - 1)); S.nq--; if (k >= 0 && k < 512) INQ[k] = 0; FIT_QV++; queue_save(); return; }
     S.qrun = 0; unwrap(S.descbuf, d, sizeof d);
     if (round_size() < 1) status("Queue stopped at %03d: no model is set to draw (every count is 0, or none is on this computer). Set one, then R to go on.", k);
     else if (round_size() > MAXSHOT) status("Queue stopped at %03d: more than %d pictures a round. Set fewer, then R to go on.", k, MAXSHOT);
