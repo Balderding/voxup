@@ -29,6 +29,7 @@ static void imp_refresh(void) {           /* imported.txt read again when it cha
         sz = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow; tm = ((ULONGLONG)fa.ftLastWriteTime.dwHighDateTime << 32) | fa.ftLastWriteTime.dwLowDateTime; }
     if (!IMP.names || strcmp(IMP.path, p) || IMP.size != sz || IMP.time != tm) {
         char *t = sz ? read_all(p, NULL) : NULL, *l; Buf b = { 0 };
+        BN_IMPREAD += sz != 0;
         buf_str(&b, "\n");
         if (t) for (l = strtok(t, "\r\n"); l; l = strtok(NULL, "\r\n")) { char *tab = strchr(l, '\t'); if (tab) *tab = 0; buf_str(&b, l); buf_str(&b, "\n"); }
         buf_add(&b, "", 1); free(t);
@@ -154,7 +155,7 @@ static int inbox_take(void) {
                        snprintf(line, sizeof line, "%s\trefused: licence: %s", fd.cFileName, why); append_line(seenp, line); continue; }
             vlog(VLOG_INFO, "inbox", "%s: licence %s", fd.cFileName, why); snprintf(licwhy, sizeof licwhy, "%s", why);
         }
-        for (k = 0; k < 512; k++) { snprintf(dst, sizeof dst, "%s\\%03d.png", INBOX_SPR, k); if (!exists(dst)) break; }
+        for (k = 0; k < 512; k++) { snprintf(dst, sizeof dst, "%s\\%03d.png", INBOX_SPR, k); BN_PROBE++; if (!exists(dst)) break; }
         if (k == 512) { vlog(VLOG_WARN, "inbox", "%s: not taken: the inbox set is full (512 pictures)", src); break; }
         if (!CopyFileA(src, dst, TRUE)) { vlog(VLOG_ERR, "inbox", "could not copy %s to %s: %s", src, dst, vlog_errno()); continue; }
         snprintf(title, sizeof title, "%.*s", (int)(L - 4), fd.cFileName);

@@ -262,6 +262,9 @@ static void shotpath(int item, const Shot *s, int small, char *o, int n) {
     snprintf(o, (size_t)n, "%s\\%s-s%u%s.png", d, S.m[s->model].id, s->seed, small == 2 ? "-32u" : small ? "-32" : "");
 }
 
+/* the self-test's --bench (pick/bench.c): how much work the window did, counted where it is done: drawings read from
+   disk, Find answers worked out, imported.txt reads, free-number probes, 1024 x 1024 PNGs encoded */
+static volatile LONG BN_DRWLOAD, BN_FIT, BN_IMPREAD, BN_PROBE, BN_PNGENC;
 #include "pick/models.c"
 #include "pick/presets.c"
 #include "pick/worker.c"
@@ -523,6 +526,7 @@ static float dpi_of(HWND w) {
 #include "pick/gy_face.c"
 #include "pick/gy_settings.c"
 #include "pick/gy_frame.c"
+#include "pick/bench.c"
 static int gui(int argc, char **argv) {
     const char *shot = NULL, *test_get = NULL; char *draws[2 * MAXM]; int ndraw = 0, drawn = 0; char *sets[64]; int nsets = 0;
     int test_busy_redraw = 0, test_upload = 0, test_accept = 0, test_contrast = 0, test_dpi = 0, test_quit_loading = 0, test_dpi_move = 0, test_inbox = 0; const char *test_fold = NULL, *test_inbox_dir = NULL; const char *test_from = NULL, *test_split = NULL; int TEV[48][4], ntev = 0, kev = 0;
@@ -565,6 +569,7 @@ static int gui(int argc, char **argv) {
             else if (!strcmp(argv[i], "--novulkan")) TEST_NOVK = 1;      /* acts as if vulkan-1.dll were missing */
 #endif
             else if (!strcmp(argv[i], "--contrast")) test_contrast = 1;
+            else if (!strcmp(argv[i], "--bench")) BENCH = 1;      /* timings and work counts in the log, after the shot (pick/bench.c) */
             else if (!strcmp(argv[i], "--hostcheck")) {   /* which hosts would get the Hugging Face token */
                 static const wchar_t *H[] = { L"huggingface.co", L"HuggingFace.CO", L"cdn-lfs.huggingface.co", L"huggingface.co.example.net", L"xhuggingface.co", L"example.com", L"127.0.0.1" }; int h;
                 for (h = 0; h < 7; h++) vlog(VLOG_INFO, "hostcheck", "%-28ls %s", H[h], hf_host(H[h]) ? "gets the token" : "no token"); return 0; }
@@ -692,7 +697,10 @@ static int gui(int argc, char **argv) {
         vlog(VLOG_INFO, "selftest", "--poll-time: one inbox poll %.3f ms with the cache, %.3f ms reading imported.txt every time (%d waiting)", ms[0], ms[1], n0); }
     if (shot && test_inbox) {     /* self-test --inbox: take what was sent to the sandbox, then show its inbox set */
         int got; vlog(VLOG_INFO, "selftest", "--inbox: the sandbox %s", INBOX_IN);
-        got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got); inbox_show(1);
+        { LARGE_INTEGER a = bn_now(); LONG r0 = BN_IMPREAD, p0 = BN_PROBE;
+          got = inbox_take(); vlog(VLOG_INFO, "selftest", "--inbox: took %d", got);
+          if (BENCH) vlog(VLOG_INFO, "bench", "inbox: took %d in %.1f ms; imported.txt read %ld times, %ld free-number probes", got, bn_ms(a, bn_now()), BN_IMPREAD - r0, BN_PROBE - p0); }
+        inbox_show(1);
         if (test_item >= 0) for (i = 0; i < S.nlist; i++) if (S.list[i] == test_item) { choose(i); break; } }   /* ITEM: that one of the inbox set */
     if (test_from) { int f; for (f = 0; f < 3; f++) if (!strcmp(test_from, FROM_NAMES[f]) && (f != FROM_UP || S.has_up)) { S.from = f; load_desc_text(S.item); } }
     if (test_find) { snprintf(S.find, sizeof S.find, "%s", test_find); first_fit(); }
@@ -724,10 +732,12 @@ static int gui(int argc, char **argv) {
         GetClientRect(S.wnd, &rc);
         if (shot) { rc.right = W; rc.bottom = H; }
         else { rc.right = (LONG)(rc.right / S.ui); rc.bottom = (LONG)(rc.bottom / S.ui); }     /* logical pixels (B9) */
+        bench_frame_begin();
         if (FACE) gyf_frame(shot != NULL);
         else if (S.empty) empty_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         else if (OV.open) overview_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
         else gui_frame(ctx, rc.right > 200 ? rc.right : W, rc.bottom > 200 ? rc.bottom : H);
+        bench_frame_end();
         opt_check();      /* a changed setting: a new generation, the shown round made again in the background */
         if (!S.empty) queue_tick();
         if (!shot && !FACE) { static int tm; if (nk_ext_tip_waiting() && !tm) { SetTimer(S.wnd, 7, 100, NULL); tm = 1; } else if (!nk_ext_tip_waiting() && tm) { KillTimer(S.wnd, 7); tm = 0; } }
@@ -792,7 +802,9 @@ static int gui(int argc, char **argv) {
                 vlog(VLOG_INFO, "selftest", "round line: %s", ROUND_HEAD);
                 if (S.npin) { char pl[600]; pins_line(pl, sizeof pl); vlog(VLOG_INFO, "selftest", "pins: %s", pl); }
                 if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui));
-                vlog(VLOG_INFO, "selftest", "wrote %s (%s%d x %d, panels %d | grid %d columns | %d%s%s)", shot, FACE ? "GUICy face, " : "", W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : ""); break; }
+                vlog(VLOG_INFO, "selftest", "wrote %s (%s%d x %d, panels %d | grid %d columns | %d%s%s)", shot, FACE ? "GUICy face, " : "", W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : "");
+                if (BENCH) bench_run();
+                break; }
         }
     }
     settings(1);      /* first: saved even when the end below is cut short (review 4, P3-3) */

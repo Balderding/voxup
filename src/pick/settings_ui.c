@@ -55,6 +55,7 @@ static void preview(int r, int i) {
         S.pv_small = mkbmp(s->res, s->rw, s->rh, z < 1 ? 1 : z, 0); MK_FLAGS = NULL; S.pv_w = s->rw * (z < 1 ? 1 : z); S.pv_h = s->rh * (z < 1 ? 1 : z); }
       LeaveCriticalSection(&S.cs); }
     shotpath(S.item, &S.r[r].s[i], 0, p, sizeof p);
+    InterlockedIncrement(&BN_DRWLOAD);
     if ((d = stbi_load(p, &w, &h, &n, 3))) {          /* the drawing, averaged to its 192 x 192 box at the window's scale (review 4, P3-7) */
         int o = (int)(192 * (S.ui > 0 ? S.ui : 1.0f) + 0.5f), c; sm = xmalloc((size_t)o * o * 3);
         for (y = 0; y < o; y++) for (x = 0; x < o; x++) for (c = 0; c < 3; c++) {

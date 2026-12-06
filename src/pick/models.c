@@ -245,6 +245,7 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
     unsigned char *out; int W, H;      /* its own buffer: the reshaper and the drawing thread both come here (review A1) */
     if (!s->drw) {
         char p[MAX_PATH]; int n; shotpath(item, s, 0, p, sizeof p);
+        InterlockedIncrement(&BN_DRWLOAD);
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
     }
     shrink_size(o, 16, 16, &W, &H);

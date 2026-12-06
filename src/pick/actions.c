@@ -14,6 +14,7 @@ static int queued(int k) { int i; for (i = 0; i < S.nq; i++) if (S.queue[i] == k
 static int item_fits(int k) {
     char f[48], *w, num[8], num3[8], nm[48]; int i;
     if (!S.find[0]) return 1;
+    BN_FIT++;
     snprintf(f, sizeof f, "%s", S.find); for (i = 0; f[i]; i++) f[i] = (char)tolower((unsigned char)f[i]);
     snprintf(num, sizeof num, "%d", k); snprintf(num3, sizeof num3, "%03d", k);
     snprintf(nm, sizeof nm, "%s", S.name[k]); for (i = 0; nm[i]; i++) nm[i] = (char)tolower((unsigned char)nm[i]);

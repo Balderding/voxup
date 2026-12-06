@@ -81,7 +81,7 @@ static unsigned char *make_input(int item) {
         for (c = 0; c < 3; c++) o[c] = (unsigned char)((q[c] * q[3] + o[c] * (255 - q[3]) + 127) / 255);
     }
     free(raw);
-    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
+    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3); InterlockedIncrement(&BN_PNGENC);
     itemdir(item, p, sizeof p); mkdirs(p); strcat(p, "\\in.png"); write_all(p, png.p, png.n);
     free(png.p);
     return pic;
@@ -109,7 +109,7 @@ static int upload_input(int item) {
         vlog(VLOG_INFO, "upload", "%03d (%s, from %s): sent, picture %016llx", item, INBOX_ON ? "inbox set" : "game set", FROM_NAMES[S.from], h);
         return 1;
     }
-    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3);
+    stbi_write_png_to_func(png_cb, &png, 1024, 1024, 3, pic, 1024 * 3); InterlockedIncrement(&BN_PNGENC);
     free(pic);
     snprintf(bnd, sizeof bnd, "voxupBoundary%08x", (unsigned)GetTickCount());
     snprintf(nm, sizeof nm, "voxup_%03d.png", item);
