@@ -247,8 +247,8 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
         char p[MAX_PATH]; int n; shotpath(item, s, 0, p, sizeof p);
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
     }
-    shrink_size(o, 16, 16, &W, &H);
     { ShrinkOpt oo; int fw, fh; ShrinkCtx cx; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh, &cx);
+      shrink_size(&oo, fw, fh, &W, &H);      /* as shrink() works it out: after the model's own keys (a shrink line may set size / cw / ch) and fit_for (w5a) */
       out = xmalloc(128 * 128 * 4);
       if (shrink(&cx, s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen, &cx); else s->gen = gen;
       free(out); }

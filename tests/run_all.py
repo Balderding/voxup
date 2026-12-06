@@ -453,6 +453,23 @@ def t_gdi():
            "GDI objects: start %d, at most %d (+%d), now %d" % (g[0], g[1], g[1] - g[0], g[2]) if len(g) == 3 else "no --browse line" if not ln else ln[0][-120:])
 
 
+def t_modelsize():
+    """w5a item 3: a models.txt shrink line that sets the size (custom 24 x 20): the picture is made and kept at that
+    size, not at the window's (32 x 32, the 24 x 20 picture read as 32 x 32: garbled). A planted models folder"""
+    T = folder("modelsize"); md = os.path.join(T, "models")
+    shutil.copytree(A.models, md)
+    mt = os.path.join(md, "models.txt"); t = open(mt, encoding="utf-8", newline="").read()
+    i = t.find("model %s" % A.model); j = t.find("\n", i)
+    open(mt, "w", encoding="utf-8", newline="").write(t[:j + 1] + "shrink size=2 cw=24 ch=20" + ("\r\n" if t[j - 1:j] == "\r" else "\n") + t[j + 1:])
+    ini = os.path.join(T, "voxup.ini"); s = open(ini, encoding="utf-8").read().replace("models = %s\n" % A.models, "models = %s\n" % md)
+    open(ini, "w", encoding="utf-8").write(s)
+    run(T, ["4", "--fake-draw", "100", "--draw", A.model, "2", "--keep"])
+    kt = os.path.join(T, "pick-selftest", "keep.txt"); k = open(kt, encoding="utf-8", errors="replace").read() if os.path.exists(kt) else ""
+    sz = [w for w in k.split() if "x" in w and w.replace("x", "").isdigit()]
+    ok = i >= 0 and sz[:1] == ["24x20"]
+    report("models.txt shrink line size=2 cw=24 ch=20: the picture is made and kept 24 x 20", ok, "kept: %s" % (sz[0] if sz else "nothing"))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -1102,7 +1119,7 @@ def t_triage():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "modelsize": t_modelsize, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
           "sort": t_sort, "pins": t_pins, "extras": t_extras_off,
