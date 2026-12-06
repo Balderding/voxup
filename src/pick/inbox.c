@@ -7,6 +7,9 @@
    licence beside it): the game's folders are never touched while it is shown. */
 static char INBOX_IN[MAX_PATH];
 static struct { char spr[MAX_PATH], names[MAX_PATH], work[MAX_PATH], desc[4][MAX_PATH], gtag[4][16]; const char *gd[4]; int ndesc, ngame, item; } GAME_PATHS;   /* item: the game's item when the inbox set was shown (pick.ini item=) */
+/* the window's own files (pick.ini, presets.txt, ID-prompt.txt) live in ONE place, the game set's work folder: startup
+   reads only that one, so a change made while the inbox set is shown went to the inbox's folder and was lost (w5a) */
+static const char *win_work(void) { return INBOX_ON ? GAME_PATHS.work : WORK; }
 static char INBOX_SPR[MAX_PATH], INBOX_NAMES[MAX_PATH], INBOX_DESC[MAX_PATH], INBOX_KEPT[MAX_PATH], INBOX_WORK[MAX_PATH];
 static char INBOX_ROOT[MAX_PATH];      /* "" = EXEDIR\out (the real inbox); a self-test sets a sandbox (pixelhunter's F11) */
 static void inbox_paths(void) {

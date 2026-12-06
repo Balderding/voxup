@@ -219,7 +219,7 @@ static void save_prompts(void) {
     char p[MAX_PATH], d[4096]; int m;
     for (m = 0; m < S.nm; m++) {
         char std[4096], w[4096], *f; const char *st = std_prompt(S.m[m].edit);
-        snprintf(p, sizeof p, "%s\\%s-prompt.txt", WORK, S.m[m].id);
+        snprintf(p, sizeof p, "%s\\%s-prompt.txt", win_work(), S.m[m].id);      /* the game set's folder, as read at the start (inbox.c win_work) */
         wrap(st, w, sizeof w, 34); unwrap(w, std, sizeof std); unwrap(S.m[m].prompt, d, sizeof d);
         f = read_all(p, NULL);
         if (f ? strcmp(f, d) != 0 : strcmp(d, std) != 0) write_all(p, d, strlen(d));

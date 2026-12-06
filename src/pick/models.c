@@ -247,8 +247,8 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
         char p[MAX_PATH]; int n; shotpath(item, s, 0, p, sizeof p);
         if (!(s->drw = stbi_load(p, &s->dw, &s->dh, &n, 3))) { vlog(VLOG_WARN, "shrink", "no drawing %s", p); s->gen = gen; return; }
     }
-    shrink_size(o, 16, 16, &W, &H);
     { ShrinkOpt oo; int fw, fh; ShrinkCtx cx; const unsigned char *fp = shot_shrink_args(s, o, &oo, &fw, &fh, &cx);
+      shrink_size(&oo, fw, fh, &W, &H);      /* as shrink() works it out: after the model's own keys (a shrink line may set size / cw / ch) and fit_for (w5a) */
       out = xmalloc(128 * 128 * 4);
       if (shrink(&cx, s->drw, s->dw, s->dh, fp, fw, fh, &oo, out)) set_res(s, out, W, H, gen, &cx); else s->gen = gen;
       free(out); }
@@ -291,6 +291,21 @@ static void stop_reshape(void) {
     S.rs_abort = 1;
     if (RS_TH) { WaitForSingleObject(RS_TH, INFINITE); CloseHandle(RS_TH); RS_TH = NULL; }
     InterlockedExchange(&S.rs_busy, 0);
+}
+/* the pictures' Windows bitmaps: only the shown round keeps them. Each cell's bitmap was kept until the item changed,
+   rounds browsed past too: 200 rounds of 40 come near Windows' 10,000 GDI objects a process, and cells go blank (w5a).
+   Called on the UI thread each frame; when the shown round changes, the other rounds' bitmaps go (and GUICy's copies).
+   The frame makes a cell's bitmap again from its picture (s->res) when it is shown. */
+static void rounds_trim(void) {
+    static int was_cur = -1, was_nr = -1, was_item = -1; int i, j;
+    if (S.cur == was_cur && S.nr == was_nr && S.item == was_item) return;
+    EnterCriticalSection(&S.cs);
+    for (i = 0; i < S.nr; i++) if (i != S.cur) for (j = 0; j < S.r[i].n; j++) {
+        Shot *s = &S.r[i].s[j];
+        if (s->bm) { gyf_forget(s->bm); DeleteObject(s->bm); s->bm = NULL; s->bmgen = 0; }
+    }
+    LeaveCriticalSection(&S.cs);
+    was_cur = S.cur; was_nr = S.nr; was_item = S.item;
 }
 static void free_rounds(void) {
     int i, j;

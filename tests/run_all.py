@@ -422,6 +422,54 @@ def t_busy_redraw():
     report("X while the round draws: the new picture is drawn with the words round-R.txt names", ok, drawn[0] if drawn else "no redraw seen")
 
 
+def t_winfiles():
+    """w5a item 1: a preset saved and a prompt changed while the inbox set is shown go to the game set's work folder
+    (the one read at the start), as pick.ini does; the inbox set's work folder gets neither"""
+    T = folder("winfiles"); sb = inbox_sb(T)
+    run(T, ["4", "--inbox", "--inbox-dir", sb, "--preset", "w5apreset", "--prompt", "w5a prompt words"])
+    gw = os.path.join(T, "pick-selftest"); iw = os.path.join(sb, "inbox-set", "pick")
+    def txt(p): return open(p, encoding="utf-8", errors="replace").read() if os.path.exists(p) else ""
+    def prompts(d): return [f for f in (os.listdir(d) if os.path.isdir(d) else []) if f.endswith("-prompt.txt") and "w5a prompt words" in txt(os.path.join(d, f))]
+    gp = "w5apreset|" in txt(os.path.join(gw, "presets.txt")); ip = os.path.exists(os.path.join(iw, "presets.txt"))
+    gq = prompts(gw); iq = prompts(iw)
+    report("presets.txt and ID-prompt.txt: changed while the inbox set is shown, kept in the game's work folder", gp and not ip and len(gq) == 1 and not iq,
+           "game: preset %s, prompt %s; inbox: preset %s, prompt %s" % ("there" if gp else "missing", gq[0] if gq else "missing", "there" if ip else "none", iq[0] if iq else "none"))
+
+
+def t_gdi():
+    """w5a item 2: only the shown round keeps its pictures' Windows bitmaps: 50 stored rounds of 40 browsed to the first
+    and back, the process's GDI objects stay near one round's worth (they grew by every round browsed past)"""
+    T = seeded("gdi"); rp = os.path.join(T, "pick-selftest", "004", "rounds.txt")
+    lines = [l.split(None, 1)[1] for l in open(rp, encoding="utf-8").read().splitlines() if l.strip()]
+    nr = 50
+    with open(rp, "w", encoding="utf-8", newline="\r\n") as f:
+        for rd in range(nr):
+            for i in range(40): f.write("%d %s\n" % (rd, lines[i % len(lines)]))
+    log = run(T, ["4", "--browse", str(2 * nr)])
+    ln = [l for l in log.splitlines() if "--browse:" in l]
+    g = [int(x) for x in ln[0].split("GDI objects ")[1].replace(" at the start, at most ", " ").replace(", ", " ").replace(" now", "").split()] if ln else []
+    ok = len(g) == 3 and g[1] - g[0] <= 120 and "over %d rounds" % nr in ln[0]
+    report("GDI bitmaps: only the shown round keeps its own (50 rounds of 40 browsed)", ok,
+           "GDI objects: start %d, at most %d (+%d), now %d" % (g[0], g[1], g[1] - g[0], g[2]) if len(g) == 3 else "no --browse line" if not ln else ln[0][-120:])
+
+
+def t_modelsize():
+    """w5a item 3: a models.txt shrink line that sets the size (custom 24 x 20): the picture is made and kept at that
+    size, not at the window's (32 x 32, the 24 x 20 picture read as 32 x 32: garbled). A planted models folder"""
+    T = folder("modelsize"); md = os.path.join(T, "models")
+    shutil.copytree(A.models, md)
+    mt = os.path.join(md, "models.txt"); t = open(mt, encoding="utf-8", newline="").read()
+    i = t.find("model %s" % A.model); j = t.find("\n", i)
+    open(mt, "w", encoding="utf-8", newline="").write(t[:j + 1] + "shrink size=2 cw=24 ch=20" + ("\r\n" if t[j - 1:j] == "\r" else "\n") + t[j + 1:])
+    ini = os.path.join(T, "voxup.ini"); s = open(ini, encoding="utf-8").read().replace("models = %s\n" % A.models, "models = %s\n" % md)
+    open(ini, "w", encoding="utf-8").write(s)
+    run(T, ["4", "--fake-draw", "100", "--draw", A.model, "2", "--keep"])
+    kt = os.path.join(T, "pick-selftest", "keep.txt"); k = open(kt, encoding="utf-8", errors="replace").read() if os.path.exists(kt) else ""
+    sz = [w for w in k.split() if "x" in w and w.replace("x", "").isdigit()]
+    ok = i >= 0 and sz[:1] == ["24x20"]
+    report("models.txt shrink line size=2 cw=24 ch=20: the picture is made and kept 24 x 20", ok, "kept: %s" % (sz[0] if sz else "nothing"))
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -431,7 +479,7 @@ def t_keys():
     want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
             "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
             "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "V: the kept set", "hold B: the chosen one and the original swap",
-            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets")
+            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets", "H: the set report (report.html)", "T: the triage sheet (Esc closes it)")
     missing = [w for w in want if w not in line]
     q = os.path.join(T, "pick-selftest", "queue.txt")
     queued = os.path.exists(q) and "4" in open(q).read().split()
@@ -1100,7 +1148,7 @@ def triage_run(face, copy):
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "modelsize": t_modelsize, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
           "sort": t_sort, "pins": t_pins, "extras": t_extras_off,
