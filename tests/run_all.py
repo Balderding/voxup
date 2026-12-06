@@ -479,7 +479,7 @@ def t_keys():
     want = ("Space / Ctrl+Enter: draw", "Enter / K: keep", "Del / X: draw that one again", "N: throw out", "Esc: stop", "Left / Right / Up / Down: choose",
             "PgUp / PgDn: item", "Ctrl+Z: undo", "Ctrl+F / /: find", "Q: queue", "R: run the queue", "1 / 2 / 3: panels", "Ctrl+Left / Ctrl+[: fold the left side",
             "Ctrl+Right / Ctrl+]: fold the right side", "O: the original's colours", "M: the model's colours", "I: the inbox set", "G: the game's set", "C: write", "V: the kept set", "hold B: the chosen one and the original swap",
-            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets")
+            "S: sort by best guess", "P: pin / unpin", "F1..F12: presets", "H: the set report (report.html)", "T: the triage sheet (Esc closes it)")
     missing = [w for w in want if w not in line]
     q = os.path.join(T, "pick-selftest", "queue.txt")
     queued = os.path.exists(q) and "4" in open(q).read().split()
