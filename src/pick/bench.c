@@ -67,11 +67,11 @@ static void bench_run(void) {
     }
     {   /* the first Find "tilted": every original measured */
         char f0[48]; signed char t0[512]; int n1, n2; double m1, m2;
-        memcpy(f0, S.find, sizeof f0); memcpy(t0, S.tilt, sizeof t0); memset(S.tilt, -1, sizeof S.tilt); snprintf(S.find, sizeof S.find, "tilted");
+        memcpy(f0, S.find, sizeof f0); memcpy(t0, S.tilt, sizeof t0); memset(S.tilt, -1, sizeof S.tilt); snprintf(S.find, sizeof S.find, "tilted"); FC.valid = 0;
         a = bn_now(); n1 = count_fits(); m1 = bn_ms(a, bn_now());
         a = bn_now(); n2 = count_fits(); m2 = bn_ms(a, bn_now());
         vlog(VLOG_INFO, "bench", "Find \"tilted\": %d fit; the first time %.2f ms, the second %.3f ms", n1, m1, m2); (void)n2;
-        memcpy(S.find, f0, sizeof f0); memcpy(S.tilt, t0, sizeof t0);
+        memcpy(S.find, f0, sizeof f0); memcpy(S.tilt, t0, sizeof t0); FC.valid = 0;
     }
     {   /* the models' picture for ComfyUI: made, written as in.png and encoded for the upload */
         Buf png = { 0 }; unsigned char *pic; LONG e0 = BN_PNGENC;
