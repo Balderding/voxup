@@ -153,7 +153,7 @@ static void gyf_settings(void) {
         gyf_scheck("Set report (H)", &ro);
         gyf_scheck("Triage sheet (T)", &to);
         extras_set(so, po, ro, to);
-        gyf_note("S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item). Both work in the Nuklear face for now. H writes report.html and opens it. T, the triage sheet, works in the Nuklear face for now.");
+        gyf_note("S sorts the pictures by a guess (shape, colours, lone pixels). P pins the chosen one in a strip in the Chosen panel (up to 8, kept per item). H writes report.html and opens it. T opens the triage sheet: each item's best guesses, Enter keeps one.");
     }
     gy_row(2, (float[]){ 0, 0 });
     if (gyf_btn("Back to Lanczos", 0, 1)) shrink_defaults(o);
