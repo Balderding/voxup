@@ -703,27 +703,35 @@ static int mediancut(const unsigned char *px, int W, int H, int N, int (*pal)[3]
 /* ---------------------------------------------------------------- the whole, stage by stage (shrink() at the end
    calls them in this order; the maths of each is as it was in one long function) */
 /* 1. cut-out: the drawing as RGBA, its background clear (near the corners' colour, plain magenta, the flood) */
+/* the distance test "sqrt(S) < t" without the root: S, the squared distance to the corners' median (a half-integer per
+   channel), is m / 4 for a whole number m (each term exact in a double), so with sqrt monotonic it is exactly "m < lim",
+   lim the smallest m whose sqrt(m / 4.0) is not below t. The same doubles, the same answer as the root, pixel for pixel */
+static int cut_lim(double t) {
+    int m = t > 1 ? (int)(4 * t * t) - 8 : 0; if (m < 0) m = 0;
+    while (m > 0 && sqrt((m - 1) / 4.0) >= t) m--;
+    while (sqrt(m / 4.0) < t) m++;
+    return m;
+}
 static unsigned char *st_cutout(const unsigned char *drw, int dw, int dh, const ShrinkOpt *o) {
-    int i, x, y, c; unsigned char ch[3][256], *cut; double med[3]; size_t n = (size_t)dw * dh;
+    int i, x, y, c, med2[3], lim = cut_lim(o->bg_dist), limf = cut_lim(o->bg_dist * 1.4); unsigned char ch[3][256], *cut; size_t n = (size_t)dw * dh;
     for (c = 0; c < 3; c++) {
         int k = 0;
         for (y = 0; y < 8; y++) for (x = 0; x < 8; x++) {
             ch[c][k++] = drw[((size_t)y * dw + x) * 3 + c]; ch[c][k++] = drw[((size_t)y * dw + dw - 8 + x) * 3 + c];
             ch[c][k++] = drw[((size_t)(dh - 8 + y) * dw + x) * 3 + c]; ch[c][k++] = drw[((size_t)(dh - 8 + y) * dw + dw - 8 + x) * 3 + c];
         }
-        qsort(ch[c], 256, 1, cmp_u8); med[c] = (ch[c][127] + ch[c][128]) / 2.0;
+        qsort(ch[c], 256, 1, cmp_u8); med2[c] = ch[c][127] + ch[c][128];     /* twice the median (it may end in .5) */
     }
+    #define D4(r, g, b) ((2 * (r) - med2[0]) * (2 * (r) - med2[0]) + (2 * (g) - med2[1]) * (2 * (g) - med2[1]) + (2 * (b) - med2[2]) * (2 * (b) - med2[2]))
     cut = xm(n * 4);
     for (i = 0; i < (int)n; i++) {
         int r = drw[i * 3], g = drw[i * 3 + 1], b = drw[i * 3 + 2];
-        double d = sqrt((r - med[0]) * (r - med[0]) + (g - med[1]) * (g - med[1]) + (b - med[2]) * (b - med[2]));
-        int bg = d < o->bg_dist || (o->magenta && r - g > 90 && b - g > 90);
+        int bg = D4(r, g, b) < lim || (o->magenta && r - g > 90 && b - g > 90);
         cut[i * 4] = (unsigned char)r; cut[i * 4 + 1] = (unsigned char)g; cut[i * 4 + 2] = (unsigned char)b; cut[i * 4 + 3] = bg ? 0 : 255;
     }
     if (o->flood) {     /* also cleared: near-background pixels joined to the border (looser distance, any pink tint) */
         int *q = xm(sizeof(int) * n), qh = 0, qt = 0; unsigned char *seen = calloc(n, 1);
-        #define NEARBG(k) (sqrt((drw[(k) * 3] - med[0]) * (drw[(k) * 3] - med[0]) + (drw[(k) * 3 + 1] - med[1]) * (drw[(k) * 3 + 1] - med[1]) + \
-                          (drw[(k) * 3 + 2] - med[2]) * (drw[(k) * 3 + 2] - med[2])) < o->bg_dist * 1.4 || \
+        #define NEARBG(k) (D4(drw[(k) * 3], drw[(k) * 3 + 1], drw[(k) * 3 + 2]) < limf || \
                           (drw[(k) * 3] - drw[(k) * 3 + 1] > 40 && drw[(k) * 3 + 2] - drw[(k) * 3 + 1] > 40))
         for (x = 0; x < dw; x++) { int a = x, b = (dh - 1) * dw + x; if (NEARBG(a) && !seen[a]) { seen[a] = 1; q[qt++] = a; } if (NEARBG(b) && !seen[b]) { seen[b] = 1; q[qt++] = b; } }
         for (y = 0; y < dh; y++) { int a = y * dw, b = y * dw + dw - 1; if (NEARBG(a) && !seen[a]) { seen[a] = 1; q[qt++] = a; } if (NEARBG(b) && !seen[b]) { seen[b] = 1; q[qt++] = b; } }
@@ -736,6 +744,7 @@ static unsigned char *st_cutout(const unsigned char *drw, int dw, int dh, const 
         #undef NEARBG
         free(q); free(seen);
     }
+    #undef D4
     return cut;
 }
 /* 3. fit: where the picture goes in the sprite (the original's box scaled to it, the whole sprite, or stretched; the
