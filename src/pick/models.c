@@ -289,16 +289,35 @@ static void reshape_one(int item, Shot *s, const ShrinkOpt *o, LONG gen) {
 /* the reshaper's thread: its item is fixed when it starts (never S.item, which choose() changes), and stop_reshape
    waits for it to end before the rounds it works on are freed (review A2) */
 static HANDLE RS_TH; static int RS_ITEM;
+/* the drawings kept in memory: the shown round's, and the round shown before it up to RS_PREV_MAX bytes, so going
+   back to it reads none again (w5c); the rest freed. RS_LAST / RS_PREV: the rounds the reshaper saw shown last */
+#define RS_PREV_MAX ((size_t)128 << 20)
+static int RS_LAST = -1, RS_PREV = -1, RS_FOR = -1;
+static void cut_keep_only(void) {     /* the kept cut-outs of drawings no longer in memory dropped */
+    int i, r, j;
+    AcquireSRWLockExclusive(&CUT_LOCK);
+    for (i = 0; i < CUT_N; i++) if (CUTS[i].dseq) {
+        int held = 0;
+        for (r = 0; r < S.nr && !held; r++) for (j = 0; j < S.r[r].n && !held; j++) held = S.r[r].s[j].drw && S.r[r].s[j].dseq == CUTS[i].dseq;
+        if (!held) { free(CUTS[i].c.crop); memset(&CUTS[i], 0, sizeof CUTS[i]); }
+    }
+    ReleaseSRWLockExclusive(&CUT_LOCK);
+}
 static DWORD WINAPI rs_worker(LPVOID arg) {
     (void)arg;
     for (;;) {
-        ShrinkOpt o; LONG gen; int cur, i, r, did = 0, item = RS_ITEM;
+        ShrinkOpt o; LONG gen; int cur, i, r, did = 0, item = RS_ITEM; size_t prev = 0;
         EnterCriticalSection(&S.cs); o = S.opt; gen = S.optgen; cur = S.cur; LeaveCriticalSection(&S.cs);
         if (S.rs_abort) break;
-        for (r = 0; r < S.nr; r++) if (r != cur) for (i = 0; i < S.r[r].n; i++) {     /* only the shown round's drawings kept */
+        if (RS_FOR != item) { RS_FOR = item; RS_LAST = RS_PREV = -1; }
+        if (cur != RS_LAST) { RS_PREV = RS_LAST; RS_LAST = cur; }
+        for (r = 0; r < S.nr; r++) if (r != cur) for (i = 0; i < S.r[r].n; i++) {     /* the shown round's drawings kept, and the one before's */
             Shot *s = &S.r[r].s[i];
-            if (s->drw && s->st != ST_DRAW && !(S.busy && r == S.drawing_round)) { EnterCriticalSection(&S.cs); stbi_image_free(s->drw); s->drw = NULL; LeaveCriticalSection(&S.cs); }
+            if (s->drw && s->st != ST_DRAW && !(S.busy && r == S.drawing_round)) {
+                if (r == RS_PREV && prev + (size_t)s->dw * s->dh * 3 <= RS_PREV_MAX) { prev += (size_t)s->dw * s->dh * 3; continue; }
+                EnterCriticalSection(&S.cs); stbi_image_free(s->drw); s->drw = NULL; LeaveCriticalSection(&S.cs); }
         }
+        cut_keep_only();
         if (cur < S.nr) for (i = 0; i < S.r[cur].n; i++) {
             Shot *s = &S.r[cur].s[i];
             if (S.rs_abort || S.optgen != gen || S.cur != cur) break;
