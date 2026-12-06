@@ -210,13 +210,13 @@ static int shot_guess(Shot *s, int *g) {
     return 1;
 }
 /* ord: the shown round's shots as the grid shows them (cell i shows shot ord[i]); rank (by shot): 1 the best guess,
-   0 none. Without S (or with it off, or in the GUICy face) the drawn order, so nothing differs from before */
+   0 none. Without S (or with it off) the drawn order, so nothing differs from before (both faces) */
 static int shown_order(int *ord, int *rank) {
     Round *R; int n, i, j, m = 0, k, g[MAXSHOT], has[MAXSHOT];
     if (!S.nr || S.cur >= S.nr) return 0;
     R = &S.r[S.cur]; n = R->n;
     for (i = 0; i < n; i++) { ord[i] = i; if (rank) rank[i] = 0; }
-    if (!S.sorted || S.x_sort_off || FACE) return n;
+    if (!S.sorted || S.x_sort_off) return n;
     for (i = 0; i < n; i++) { g[i] = 0; has[i] = shot_guess(&R->s[i], &g[i]); }
     for (i = 0; i < n; i++) if (has[i]) ord[m++] = i;
     for (k = m, i = 0; i < n; i++) if (!has[i]) ord[k++] = i;
@@ -227,7 +227,6 @@ static int shown_order(int *ord, int *rank) {
 static int k_sort(int vk) {
     (void)vk;
     if (S.x_sort_off) { status("Best-guess order is off in Settings > Extras."); return 1; }
-    if (FACE) { status("Best-guess order (S) works in the Nuklear face for now: start voxup without --face guicy to use it."); return 1; }
     S.sorted = !S.sorted;
     if (S.sorted) {
         int ord[MAXSHOT], rk[MAXSHOT], n = shown_order(ord, rk), i, g; char l[600]; size_t L = 0; l[0] = 0;
@@ -323,7 +322,6 @@ static int k_pin(int vk) {
     Shot *s; int i;
     (void)vk;
     if (S.x_pins_off) { status("Pins are off in Settings > Extras."); return 1; }
-    if (FACE) { status("Pins (P) work in the Nuklear face for now: start voxup without --face guicy to use them."); return 1; }
     if (!S.nr || S.sel < 0 || S.sel >= S.r[S.cur].n) { status("Choose a picture first (click it or use the arrow keys), then P pins it."); return 1; }
     s = &S.r[S.cur].s[S.sel];
     if ((i = pin_of_sel()) >= 0) { pin_drop(i); status("Pin taken off: round %d, picture %d (%d pinned).", S.cur + 1, S.sel + 1, S.npin); return 1; }
@@ -447,7 +445,6 @@ static int k_report(int vk) {
 static int k_triage(int vk) {
     (void)vk;
     if (S.x_triage_off) { status("The triage sheet is off in Settings > Extras."); return 1; }
-    if (FACE) { status("The triage sheet (T) works in the Nuklear face for now: start voxup without --face guicy to use it."); return 1; }
     if (tr_is_open()) tr_close(); else tr_open();
     return 1;
 }

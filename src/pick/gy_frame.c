@@ -229,7 +229,8 @@ static void gyf_left(void) {
 }
 
 /* ---------------------------------------------------------------- middle: the round's pictures */
-static void gyf_cell(Round *R, int k, int *dbl, int *rclick) {      /* one picture of the round: 128 x 128, its model and seed under it */
+/* one picture of the round: 128 x 128, its model and seed under it; rank: its place by S's guess (0: none shown) */
+static void gyf_cell(Round *R, int k, int rank, int *dbl, int *rclick) {
     static DWORD click_t; static int click_k = -1, click_round = -1;
     Shot *s = &R->s[k]; gy_rect b; char t[96]; int hov;
     gy_id_push(k); gy_spacer(); b = gy_last_rect(); hov = gy_hovered();
@@ -267,6 +268,11 @@ static void gyf_cell(Round *R, int k, int *dbl, int *rclick) {      /* one pictu
     /* the model's name (cut with "..." when it is longer than the cell) and, under it, the seed whole */
     gyf_text_cut(b.x, b.y + 130, 126, S.m[s->model].name, GYC(MODEL_COL[s->model % 6]));
     snprintf(t, sizeof t, "seed %u", s->seed); gy_canvas_text((int)b.x, (int)b.y + 147, t, GYC(DIM));
+    if (rank) {     /* its place by the guess, in the top left corner (S) */
+        char rk[8]; snprintf(rk, sizeof rk, "%d", rank);
+        gy_canvas_rect((gy_rect){ b.x + 1, b.y + 1, 24, 18 }, GY_RGB(30, 32, 38), 0);
+        gy_canvas_text((int)b.x + 4, (int)b.y + 2, rk, GYC(BLUET));
+    }
     if (S.sel == k) gy_canvas_box((gy_rect){ b.x - 3, b.y - 3, 134, 134 }, 0, GYC(BLUE2), 0, 3);
     if (s->st == ST_FAIL) gy_tip(s->err);
     else { snprintf(t, sizeof t, "%s, seed %u", S.m[s->model].name, s->seed); gy_tip(t); }
@@ -391,6 +397,12 @@ static void gyf_grid(void) {
         gyf_wrap(DIM, kl);
         gyf_wrap(DIM, "Ctrl + / Ctrl - / Ctrl 0: bigger, smaller, standard size");
     }
+    {   int ord[MAXSHOT], rank[MAXSHOT], sorted = S.sorted && !S.x_sort_off && R;     /* S: the cells in best-guess order */
+    if (R) shown_order(ord, rank);
+    if (sorted) {
+        gyf_label(BLUET, S.ing >= 420 ? "sorted by guess (S): the best guess first, S again: drawn order" : "sorted by guess (S)");
+        gy_tip("The number in a picture's corner: its place by the guess. The guess comes from Compare's numbers (shape fit, colour distance, lone pixels); it is only a guess. S again: the drawn order.");
+    }
     gy_scroll_begin("shots", 0);
     {   /* the grid's columns: as many 128-pixel pictures as fit beside each other */
         float w[10]; gy_rect a = gy_avail(); int per = ((int)a.w - 14 + 6) / 134;
@@ -399,16 +411,49 @@ static void gyf_grid(void) {
         for (i = 0; i < 10; i++) w[i] = 128;
         for (r = 0; R && r * S.per < R->n; r++) {
             gy_row_h(128 + 36 + 6); gy_row(S.per, w);
-            for (c = 0; c < S.per; c++) { int k = r * S.per + c; if (k >= R->n) { gy_spacer(); continue; } gyf_cell(R, k, &dbl, &rclick); }
+            for (c = 0; c < S.per; c++) {
+                int k = r * S.per + c;
+                if (k >= R->n) { gy_spacer(); continue; }
+                k = ord[k];     /* the shot this cell shows (the drawn order without S) */
+                gyf_cell(R, k, sorted ? rank[k] : 0, &dbl, &rclick);
+            }
         }
         gy_row_h(0); gy_row(0, NULL);
     }
     gy_scroll_end();
+    }
     if (rclick >= 0) { redraw_one(rclick); gy_again(); }
     else if (dbl >= 0) { S.sel = dbl; keep_next(); gy_again(); }
 }
 
 /* ---------------------------------------------------------------- right: the chosen one, and Keep */
+/* P's pins (Settings > Extras), as pins_strip draws them for the Nuklear face: the item's pinned shots at the game's
+   size, a click chooses one again (its round shown), a right-click takes one off; a pin whose drawing was thrown out or
+   whose file is gone: grey, "gone" */
+static void gyf_pins(void) {
+    int i, j, per = (S.inr + 4) / 42, at = pin_of_sel(), click = -1, drop = -1; float w[8];
+    if (per < 1) per = 1; if (per > 8) per = 8;
+    for (j = 0; j < per; j++) w[j] = 38;
+    gyf_label(GOLD, "Pins (P): click one to choose it again");
+    for (i = 0; i < S.npin; i++) {
+        struct Pin *p = &S.pin[i]; int gone = pin_gone(p); gy_rect b; char tt[160];
+        if (i % per == 0) { gy_row_h(38); gy_row(per, w); }
+        gy_id_push(i); gy_spacer(); b = gy_last_rect();
+        gy_canvas_rect((gy_rect){ b.x, b.y, 38, 38 }, GY_RGB(36, 38, 44), 0);
+        if (gone ? p->grey : p->bm) gyf_img(gone ? p->grey : p->bm, b.x + 3, b.y + 3, 32, 32);
+        if (gone) { gy_canvas_rect((gy_rect){ b.x + 1, b.y + 22, 36, 15 }, GY_RGB(36, 38, 44), 0); gy_canvas_text((int)b.x + 4, (int)b.y + 22, "gone", GYC(DIM)); }
+        if (i == at) gy_canvas_box((gy_rect){ b.x, b.y, 38, 38 }, 0, GYC(BLUE2), 0, 2);
+        snprintf(tt, sizeof tt, gone ? "Gone: round %d, %s seed %u (thrown out or its file deleted). Right-click: take it off." : "Round %d, %s seed %u. Click: choose it again. Right-click (or P on it): take it off.", p->round + 1, p->mid, p->seed);
+        gy_tip(tt);
+        if (gy_clicked(0)) click = i;
+        if (gy_clicked(1)) drop = i;
+        gy_id_pop();
+    }
+    for (j = S.npin % per; S.npin % per && j < per; j++) gy_spacer();      /* the last row filled up */
+    gy_row_h(0); gy_row(0, NULL);
+    if (drop >= 0) { pin_drop(drop); status("Pin %d taken off (%d pinned).", drop + 1, S.npin); gy_again(); }
+    else if (click >= 0) { pin_choose(click); gy_again(); }
+}
 static void gyf_undo_row(int busy) { char ub[64], l[80]; if (!(S.nundo || S.nsundo || S.ncull)) return; snprintf(l, sizeof l, "%s##undo", undo_what(ub, sizeof ub)); if (gyf_btn(l, 0, !busy)) undo_any(); }
 static void gyf_right(void) {
     char lab[700]; int busy = S.busy != 0; Shot *s = S.sel >= 0 && S.nr && S.sel < S.r[S.cur].n ? &S.r[S.cur].s[S.sel] : NULL;
@@ -422,6 +467,7 @@ static void gyf_right(void) {
     gy_row(0, NULL);
     if (S.tab == 1) { gy_scroll_begin("settings", 0); gyf_settings(); gy_scroll_end(); return; }
     if (S.tab == 2) { gy_scroll_begin("compare", 0); gyf_compare(s); gy_scroll_end(); return; }
+    if (S.npin && !S.x_pins_off) { gyf_pins(); s = S.sel >= 0 && S.nr && S.sel < S.r[S.cur].n ? &S.r[S.cur].s[S.sel] : NULL; }     /* P: one click each */
     if (s && s->st == ST_DONE) {
         gy_row_h(40); if (gyf_btn("Keep this one (Enter)", 1, 1)) keep_next(); gy_row_h(0);      /* first, so it is in sight at any window size */
         gy_scroll_begin("chosen", 0);
@@ -608,4 +654,80 @@ static void gyf_overview(void) {
         gy_row_h(0); gy_row(0, NULL);
     }
     gy_scroll_end();
+}
+
+/* ---------------------------------------------------------------- the triage sheet (T), as pick/triage.c draws it for
+   the Nuklear face: the rows, keys and pictures are triage.c's (tr_view, tr_key, tr_pics); only the drawing is here.
+   A row's pictures (the original, the kept one, the best guesses) are joined into ONE bitmap the first time the row is
+   on screen and its own bitmaps given back, so a row holds one picture and GUICy's store never fills (as for V). */
+#define TR_GX 200      /* the pictures start this far into the row */
+#define TR_GW (170 + (TR_C - 1) * 76 + 64)
+static void gyf_tr_join(TrRow *r) {
+    float u = S.ui > 0 ? S.ui : 1.0f; BITMAPINFO bi; void *bits; HBITMAP b; HDC dd, sd; HGDIOBJ od; HBRUSH br; RECT rc; int j;
+    if (r->gy || !r->pics) return;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER); bi.bmiHeader.biWidth = (LONG)(TR_GW * u + 0.5f); bi.bmiHeader.biHeight = -(LONG)(64 * u + 0.5f);
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 24; bi.bmiHeader.biCompression = BI_RGB;
+    if (!(b = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, &bits, NULL, 0))) return;
+    gyf_forget(b);
+    dd = CreateCompatibleDC(NULL); sd = CreateCompatibleDC(NULL); od = SelectObject(dd, b);
+    SetStretchBltMode(dd, COLORONCOLOR);
+    rc.left = rc.top = 0; rc.right = bi.bmiHeader.biWidth; rc.bottom = -bi.bmiHeader.biHeight;
+    br = CreateSolidBrush(RGB(40, 42, 50)); FillRect(dd, &rc, br); DeleteObject(br);     /* the row's ground */
+    gyf_ov_put(dd, sd, r->bo, 0, 0, 64, 64, u);
+    if (r->bk) gyf_ov_put(dd, sd, r->bk, 80 + (64 - r->kw) / 2.0f, (float)(64 - r->kh), (float)r->kw, (float)r->kh, u);
+    for (j = 0; j < r->ncand; j++) gyf_ov_put(dd, sd, r->bc[j], 170 + j * 76.0f, 0, 64, 64, u);
+    GdiFlush();
+    SelectObject(dd, od); DeleteDC(dd); DeleteDC(sd);
+    if (r->bo) { DeleteObject(r->bo); TR_BMS--; } if (r->bk) { DeleteObject(r->bk); TR_BMS--; }      /* in the joined one now */
+    for (j = 0; j < TR_C; j++) if (r->bc[j]) { DeleteObject(r->bc[j]); TR_BMS--; }
+    r->bo = r->bk = NULL; memset(r->bc, 0, sizeof r->bc);
+    r->gy = b; TR_BMS++;
+}
+static void gyf_triage(void) {
+    char lab[700], tag[96]; int i, j, end, hit_row = -1, hit_col = -1; float lh = gy_line_height(), ah; gy_rect a, b; gy_drag d;
+    gy_row_h(30); gy_row(2, (float[]){ 0, 130 });
+    snprintf(lab, sizeof lab, "Triage (%s): %d item%s%s%s%s", INBOX_ON ? "the inbox" : "the game's set", TR.n, TR.n == 1 ? "" : "s", S.find[0] ? " that fit \"" : "", S.find, S.find[0] ? "\"" : "");
+    gyf_label(GOLD, lab);
+    if (gyf_btn("Close (Esc)", 1, 1)) { tr_close(); gy_row_h(0); gy_row(0, NULL); return; }
+    gy_row_h(0); gy_row(0, NULL);
+    gyf_wrap(DIM, "Up / Down: item   Left / Right: picture   Enter: keep it (Ctrl+Z undoes)   Q: queue the item   Esc or T: close. Best guesses: the newest round's best 4 by S's guess.");
+    a = gy_avail(); ah = a.h - lh - 14; if (ah < TR_ROWH) ah = TR_ROWH;
+    end = tr_view((int)(ah + 4) / (TR_ROWH + 4));
+    memset(&d, 0, sizeof d);
+    gy_drag_area("triage", 0, ah, &d); b = gy_last_rect();      /* the rows: drawn here; the mouse and the wheel read here */
+    for (i = TR.top; i < end; i++) {
+        TrRow *r = &TR.r[i]; gy_rect rb = { b.x, b.y + (i - TR.top) * (float)(TR_ROWH + 4), b.w, TR_ROWH }; float x0 = rb.x + TR_GX, py = rb.y + 22; int sel = i == TR.row;
+        tr_pics(r); gyf_tr_join(r);
+        gy_canvas_rect(rb, GY_RGB(40, 42, 50), 0);
+        if (sel) gy_canvas_box((gy_rect){ rb.x + 1, rb.y + 1, rb.w - 2, rb.h - 2 }, 0, GYC(BLUE2), 0, 1);
+        snprintf(lab, sizeof lab, "%03d %s", r->item, S.name[r->item]); gyf_text_cut(rb.x + 8, rb.y + 8, 180, lab, GY_RGB(215, 215, 220));
+        snprintf(tag, sizeof tag, "%s%s", S.kept[r->item] ? "kept" : "new", queued(r->item) ? ", queued" : "");
+        gy_canvas_text((int)rb.x + 8, (int)rb.y + 30, tag, queued(r->item) ? GYC(BLUET) : S.kept[r->item] ? GYC(GOLD) : GYC(DIM));
+        if (r->nround) snprintf(tag, sizeof tag, "%d round%s", r->nround, r->nround == 1 ? "" : "s"); else snprintf(tag, sizeof tag, "no rounds yet");
+        gy_canvas_text((int)rb.x + 8, (int)rb.y + 52, tag, GYC(DIM));
+        gy_canvas_text((int)x0, (int)rb.y + 3, "original", GYC(DIM));
+        gy_canvas_text((int)x0 + 80, (int)rb.y + 3, "kept", GYC(DIM));
+        if (r->gy) gyf_img(r->gy, x0, py, TR_GW, 64);
+        if (!r->kw) gy_canvas_text((int)x0 + 80, (int)py + 24, "(none)", GYC(DIM));
+        if (r->ncand) snprintf(tag, sizeof tag, "best guesses (%d of %d)", r->ncand, r->nshot); else snprintf(tag, sizeof tag, "best guesses: none drawn yet");
+        gy_canvas_text((int)x0 + 170, (int)rb.y + 3, tag, GYC(DIM));
+        if (sel && TR.col < r->ncand) gy_canvas_box((gy_rect){ x0 + 170 + TR.col * 76.0f - 3, py - 3, 70, 70 }, 0, GYC(BLUE2), 0, 2);
+        if (d.hover && d.y >= rb.y - b.y && d.y < rb.y - b.y + TR_ROWH) {      /* the mouse on this row: which picture */
+            hit_row = i;
+            for (j = 0; j < r->ncand; j++) { float cx = x0 - b.x + 170 + j * 76.0f; if (d.x >= cx && d.x < cx + 64 && d.y >= py - b.y && d.y < py - b.y + 64) hit_col = j; }
+        }
+    }
+    if (hit_row >= 0 && hit_col >= 0) {
+        TrRow *r = &TR.r[hit_row];
+        snprintf(lab, sizeof lab, "%03d: %s seed %u, guess %d (Enter keeps it)", r->item, r->c[hit_col].mid, r->c[hit_col].seed, r->c[hit_col].guess); gy_tip(lab);
+    }
+    if ((d.pressed & 1) && hit_row >= 0) {      /* a click: that row (and that picture) chosen */
+        if (hit_col >= 0) { TR.row = hit_row; TR.col = hit_col; } else if (TR.row != hit_row) tr_go(hit_row);
+        gy_again();
+    }
+    if (d.wheel != 0) { tr_wheel(d.wheel > 0 ? -1 : 1); gy_again(); }
+    {   char st[600]; EnterCriticalSection(&S.cs); snprintf(st, sizeof st, "%s", S.status); LeaveCriticalSection(&S.cs);
+        snprintf(lab, sizeof lab, "Rows %d-%d of %d.  %s", TR.top + 1, end, TR.n, st); gyf_label(DIM, lab); }
+    tr_log_rows(end);
 }

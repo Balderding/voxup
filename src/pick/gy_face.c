@@ -20,7 +20,7 @@ static void gyf_theme(void) {
 }
 /* the self-test's --contrast for this face: each text colour against each ground GUICy draws it on */
 static int gyf_contrast(void) {
-    const gy_theme *T = gy_theme_get(); struct { const char *what; gy_color fg, bg; } P[24]; int n = 0, i, low = 0;
+    const gy_theme *T = gy_theme_get(); struct { const char *what; gy_color fg, bg; } P[32]; int n = 0, i, low = 0;
 #define PAIR(w, f, b) do { P[n].what = w; P[n].fg = f; P[n].bg = b; n++; } while (0)
     PAIR("text / panel", T->text, T->panel); PAIR("text / window", T->text, T->bg); PAIR("text / card", T->text, T->card);
     PAIR("text / button", T->text, T->button); PAIR("text / button hovered", T->text, T->button_hot); PAIR("text / button pressed", T->text, T->button_down);
@@ -29,6 +29,8 @@ static int gyf_contrast(void) {
     PAIR("heading / panel", T->heading, T->panel); PAIR("gold / cell", T->heading, GY_RGB(40, 42, 50));
     PAIR("white / accent (blue)", T->accent_text, T->accent); PAIR("white / accent hovered", T->accent_text, T->accent_hot);
     PAIR("BLUET / panel", GYC(BLUET), T->panel);
+    PAIR("BLUET / rank (S)", GYC(BLUET), GY_RGB(30, 32, 38)); PAIR("dim / pin (P)", T->text_dim, GY_RGB(36, 38, 44));
+    PAIR("BLUET / cell", GYC(BLUET), GY_RGB(40, 42, 50)); PAIR("name / cell (T)", GY_RGB(215, 215, 220), GY_RGB(40, 42, 50));
     for (i = 0; i < 6; i++) PAIR("a model's colour / panel", GYC(MODEL_COL[i]), T->panel);
 #undef PAIR
     for (i = 0; i < n; i++) {
@@ -159,12 +161,14 @@ static void gyf_open(int shot) {
 static void gyf_main(void);       /* gy_frame.c */
 static void gyf_empty(void);
 static void gyf_overview(void);
+static void gyf_triage(void);
 static void gyf_ui(void) {
     {   /* the pictures are made for the monitor's scale: another monitor, every picture made again (as WM_DPICHANGED does for Nuklear) */
         float ui = gy_scale() / (gy_zoom() > 0 ? gy_zoom() : 1.0f);
         if (ui > S.ui + 0.01f || ui < S.ui - 0.01f) { S.ui = ui; DPI_REDO = 1; vlog(VLOG_INFO, "dpi", "the window's scale: %.2f", S.ui); }
     }
     if (S.empty) gyf_empty();               /* the keys go through hotkey() here too, as in the Nuklear face */
+    else if (tr_is_open()) gyf_triage();    /* the triage sheet (T): over the whole window */
     else if (ov_is_open()) gyf_overview();  /* the kept-set page (V): over the whole window */
     else gyf_main();
     gyf_keys();
