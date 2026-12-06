@@ -436,6 +436,23 @@ def t_winfiles():
            "game: preset %s, prompt %s; inbox: preset %s, prompt %s" % ("there" if gp else "missing", gq[0] if gq else "missing", "there" if ip else "none", iq[0] if iq else "none"))
 
 
+def t_gdi():
+    """w5a item 2: only the shown round keeps its pictures' Windows bitmaps: 50 stored rounds of 40 browsed to the first
+    and back, the process's GDI objects stay near one round's worth (they grew by every round browsed past)"""
+    T = seeded("gdi"); rp = os.path.join(T, "pick-selftest", "004", "rounds.txt")
+    lines = [l.split(None, 1)[1] for l in open(rp, encoding="utf-8").read().splitlines() if l.strip()]
+    nr = 50
+    with open(rp, "w", encoding="utf-8", newline="\r\n") as f:
+        for rd in range(nr):
+            for i in range(40): f.write("%d %s\n" % (rd, lines[i % len(lines)]))
+    log = run(T, ["4", "--browse", str(2 * nr)])
+    ln = [l for l in log.splitlines() if "--browse:" in l]
+    g = [int(x) for x in ln[0].split("GDI objects ")[1].replace(" at the start, at most ", " ").replace(", ", " ").replace(" now", "").split()] if ln else []
+    ok = len(g) == 3 and g[1] - g[0] <= 120 and "over %d rounds" % nr in ln[0]
+    report("GDI bitmaps: only the shown round keeps its own (50 rounds of 40 browsed)", ok,
+           "GDI objects: start %d, at most %d (+%d), now %d" % (g[0], g[1], g[1] - g[0], g[2]) if len(g) == 3 else "no --browse line" if not ln else ln[0][-120:])
+
+
 def t_keys():
     """the key list shown (made from the one key table hotkey() uses, item 12): every kind of key named in it, and a key
     pressed through the window (Q) does what the list says"""
@@ -1085,7 +1102,7 @@ def t_triage():
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
           "sort": t_sort, "pins": t_pins, "extras": t_extras_off,

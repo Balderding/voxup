@@ -292,6 +292,21 @@ static void stop_reshape(void) {
     if (RS_TH) { WaitForSingleObject(RS_TH, INFINITE); CloseHandle(RS_TH); RS_TH = NULL; }
     InterlockedExchange(&S.rs_busy, 0);
 }
+/* the pictures' Windows bitmaps: only the shown round keeps them. Each cell's bitmap was kept until the item changed,
+   rounds browsed past too: 200 rounds of 40 come near Windows' 10,000 GDI objects a process, and cells go blank (w5a).
+   Called on the UI thread each frame; when the shown round changes, the other rounds' bitmaps go (and GUICy's copies).
+   The frame makes a cell's bitmap again from its picture (s->res) when it is shown. */
+static void rounds_trim(void) {
+    static int was_cur = -1, was_nr = -1, was_item = -1; int i, j;
+    if (S.cur == was_cur && S.nr == was_nr && S.item == was_item) return;
+    EnterCriticalSection(&S.cs);
+    for (i = 0; i < S.nr; i++) if (i != S.cur) for (j = 0; j < S.r[i].n; j++) {
+        Shot *s = &S.r[i].s[j];
+        if (s->bm) { gyf_forget(s->bm); DeleteObject(s->bm); s->bm = NULL; s->bmgen = 0; }
+    }
+    LeaveCriticalSection(&S.cs);
+    was_cur = S.cur; was_nr = S.nr; was_item = S.item;
+}
 static void free_rounds(void) {
     int i, j;
     stop_reshape();
