@@ -339,6 +339,22 @@ def t_inbox_skip():
            "skip: %s, empty set: %s" % ("ok" if ok_a else "inbox-set kept 004" if bad_a else "not 1 item", "ok" if ok_b else "inbox-set kept 004" if bad_b else "not back to the game's set"))
 
 
+def t_tilt_switch():
+    """S.tilt is the shown set's: Find "tilted" in the game's set (its 000, the hand axe, lies tilted), then I to an
+    inbox set whose only 000 is a plain square: it must fit 0, not the game's mark left over"""
+    import re
+    def fits(log):
+        m = re.findall(r'Find "tilted": (\d+) fit \((inbox|game\'s) set\)', log)
+        return (int(m[-1][0]), m[-1][1]) if m else (None, None)
+    T = seeded("tiltsw"); sb = os.path.join(T, "sb"); os.makedirs(os.path.join(sb, "inbox")); os.makedirs(os.path.join(sb, "inbox-set", "sprites"))
+    png_rgba(os.path.join(sb, "inbox-set", "sprites", "000.png"), 16, 16)      # a square: never tilted
+    g_n, g_set = fits(run(T, ["0", "--inbox-dir", sb, "--find", "tilted"]))
+    i_n, i_set = fits(run(T, ["0", "--inbox-dir", sb, "--find", "tilted", "--key", "73"]))
+    ok = g_set == "game's" and (g_n or 0) >= 1 and i_set == "inbox" and i_n == 0
+    report("set switch: Find \"tilted\" measures the shown set's pictures again", ok,
+           "game's set %s fit, inbox set %s fit (want >= 1, then 0)" % (g_n, i_n))
+
+
 def t_pickini():
     """w1a item 3: a setting changed while the inbox set is shown goes to the game set's pick.ini (the one read at the
     start), with the game's item; the inbox set gets no pick.ini of its own"""
@@ -1148,7 +1164,7 @@ def triage_run(face, copy):
 
 
 CHECKS = {"blink": t_blink, "overview": t_overview, "setcheck": t_setcheck, "keys": t_keys, "left": t_left, "churn": t_keep_not_pushed_off, "plain": t_plain_build, "unit": t_unit, "golden": t_golden, "race": t_race, "poll": t_poll, "half": t_half_copied, "shrinkcheck": t_shrinkcheck, "cull": t_cull, "undo": t_undo_order, "keep_same": t_keep_same, "indexed": t_indexed,
-          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "modelsize": t_modelsize, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
+          "licence": t_licence, "sandbox": t_inbox_sandbox, "switch": t_switch, "upload": t_upload, "inskip": t_inbox_skip, "tiltsw": t_tilt_switch, "pickini": t_pickini, "winfiles": t_winfiles, "gdi": t_gdi, "modelsize": t_modelsize, "comfydies": t_comfy_dies, "busyredraw": t_busy_redraw, "credits": t_credits,
           "gyface": t_gyface,
           "replay": t_replay, "keep_twice": t_keep_twice, "typed": t_typed_kept, "torn": t_torn_lines,
           "sort": t_sort, "pins": t_pins, "extras": t_extras_off,

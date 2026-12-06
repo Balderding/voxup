@@ -816,6 +816,7 @@ static int gui(int argc, char **argv) {
             if (frames > 6) { char dsc[4096]; size_t dl; unwrap(S.descbuf, dsc, sizeof dsc); dl = strlen(dsc);
                 vlog(VLOG_INFO, "selftest", "text boxes: Find \"%s\", What it is \"%.40s ... %s\"", S.find, dsc, dl > 40 ? dsc + dl - 40 : "");
                 vlog(VLOG_INFO, "selftest", "round line: %s", ROUND_HEAD);
+                if (S.find[0]) vlog(VLOG_INFO, "selftest", "Find \"%s\": %d fit (%s set)", S.find, count_fits(), INBOX_ON ? "inbox" : "game's");
                 if (S.npin) { char pl[600]; pins_line(pl, sizeof pl); vlog(VLOG_INFO, "selftest", "pins: %s", pl); }
                 if (FACE) gyf_shot(shot); else save_bmp(shot, (int)(W * S.ui), (int)(H * S.ui));
                 vlog(VLOG_INFO, "selftest", "wrote %s (%s%d x %d, panels %d | grid %d columns | %d%s%s)", shot, FACE ? "GUICy face, " : "", W, H, S.split[0], S.per, S.split[1], S.fold[0] ? ", left folded" : "", S.fold[1] ? ", right folded" : "");
