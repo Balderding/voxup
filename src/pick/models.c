@@ -265,7 +265,7 @@ static DWORD WINAPI rs_worker(LPVOID arg) {
         if (S.rs_abort) break;
         for (r = 0; r < S.nr; r++) if (r != cur) for (i = 0; i < S.r[r].n; i++) {     /* only the shown round's drawings kept */
             Shot *s = &S.r[r].s[i];
-            if (s->drw && s->st != ST_DRAW && !(S.busy && r == S.drawing_round)) { stbi_image_free(s->drw); s->drw = NULL; }
+            if (s->drw && s->st != ST_DRAW && !(S.busy && r == S.drawing_round)) { EnterCriticalSection(&S.cs); stbi_image_free(s->drw); s->drw = NULL; LeaveCriticalSection(&S.cs); }
         }
         if (cur < S.nr) for (i = 0; i < S.r[cur].n; i++) {
             Shot *s = &S.r[cur].s[i];

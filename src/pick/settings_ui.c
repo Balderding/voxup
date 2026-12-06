@@ -43,28 +43,43 @@ static int button(struct nk_context *ctx, const char *label, int main, int enabl
     if (!enabled) nk_widget_disable_end(ctx);
     return r && enabled;
 }
+/* the drawing's box-average at the window's scale (review 4, P3-7), from RGB d of w x h */
+static HBITMAP pv_drawing(const unsigned char *d, int w, int h) {
+    int o = (int)(192 * (S.ui > 0 ? S.ui : 1.0f) + 0.5f), c, x, y; unsigned char *sm = xmalloc((size_t)o * o * 3); HBITMAP b;
+    for (y = 0; y < o; y++) for (x = 0; x < o; x++) for (c = 0; c < 3; c++) {
+        int x0 = x * w / o, x1 = (x + 1) * w / o, y0 = y * h / o, y1 = (y + 1) * h / o, u, v; long s = 0, k = 0;
+        for (v = y0; v < y1; v++) for (u = x0; u < x1; u++) { s += d[((size_t)v * w + u) * 3 + c]; k++; }
+        sm[((size_t)y * o + x) * 3 + c] = (unsigned char)(k ? s / k : 0);
+    }
+    b = mkbmp(sm, o, o, 0, 1); free(sm);
+    return b;
+}
+/* the chosen shot's two pictures: its sprite (pv_small, made again whenever its sprite is) and its drawing (pv_draw).
+   The drawing is made again only for another shot (or after pv_for = -1), another file, another scale, or when it
+   was missing; a settings change leaves it as it is (w5c: it was read from disk and averaged on every change) */
 static void preview(int r, int i) {
-    char p[MAX_PATH]; int w, h, n, x, y; unsigned char *d, *sm;
+    static char dpath[MAX_PATH]; static float dui;
+    char p[MAX_PATH]; int w, h, n, same; unsigned char *d;
     if (S.pv_for == r * 100 + i && S.pv_gen == S.r[r].s[i].gen) return;
-    if (S.pv_draw) DeleteObject(S.pv_draw); if (S.pv_small) DeleteObject(S.pv_small);
-    S.pv_draw = S.pv_small = NULL; S.pv_for = r * 100 + i; S.pv_gen = S.r[r].s[i].gen;
+    shotpath(S.item, &S.r[r].s[i], 0, p, sizeof p);
+    same = S.pv_for == r * 100 + i && S.pv_draw && dui == S.ui && !strcmp(dpath, p);
+    if (S.pv_draw && !same) DeleteObject(S.pv_draw); if (S.pv_small) DeleteObject(S.pv_small);
+    if (!same) S.pv_draw = NULL; S.pv_small = NULL; S.pv_for = r * 100 + i; S.pv_gen = S.r[r].s[i].gen;
     { Shot *s = &S.r[r].s[i]; EnterCriticalSection(&S.cs);
       if (s->res) { int z = 192 / (s->rw > s->rh ? s->rw : s->rh); static unsigned char fl[128 * 128];
         S.pv_nflags = 0;
         if (S.show_flags && s->rw <= 128 && s->rh <= 128) { S.pv_nflags = pixel_flags(s->res, s->rw, s->rh, fl); MK_FLAGS = fl; }
         S.pv_small = mkbmp(s->res, s->rw, s->rh, z < 1 ? 1 : z, 0); MK_FLAGS = NULL; S.pv_w = s->rw * (z < 1 ? 1 : z); S.pv_h = s->rh * (z < 1 ? 1 : z); }
       LeaveCriticalSection(&S.cs); }
-    shotpath(S.item, &S.r[r].s[i], 0, p, sizeof p);
+    if (same) return;
+    snprintf(dpath, sizeof dpath, "%s", p); dui = S.ui;
+    {   Shot *s = &S.r[r].s[i];       /* the drawing in memory (the same bytes as its file), under cs: the reshaper frees drawings */
+        EnterCriticalSection(&S.cs);
+        if (s->drw) S.pv_draw = pv_drawing(s->drw, s->dw, s->dh);
+        LeaveCriticalSection(&S.cs);
+        if (S.pv_draw) return; }
     InterlockedIncrement(&BN_DRWLOAD);
-    if ((d = stbi_load(p, &w, &h, &n, 3))) {          /* the drawing, averaged to its 192 x 192 box at the window's scale (review 4, P3-7) */
-        int o = (int)(192 * (S.ui > 0 ? S.ui : 1.0f) + 0.5f), c; sm = xmalloc((size_t)o * o * 3);
-        for (y = 0; y < o; y++) for (x = 0; x < o; x++) for (c = 0; c < 3; c++) {
-            int x0 = x * w / o, x1 = (x + 1) * w / o, y0 = y * h / o, y1 = (y + 1) * h / o, u, v; long s = 0, k = 0;
-            for (v = y0; v < y1; v++) for (u = x0; u < x1; u++) { s += d[((size_t)v * w + u) * 3 + c]; k++; }
-            sm[((size_t)y * o + x) * 3 + c] = (unsigned char)(k ? s / k : 0);
-        }
-        S.pv_draw = mkbmp(sm, o, o, 0, 1); free(sm); stbi_image_free(d);
-    }
+    if ((d = stbi_load(p, &w, &h, &n, 3))) { S.pv_draw = pv_drawing(d, w, h); stbi_image_free(d); }
 }
 /* ---------------------------------------------------------------- the shrink settings (shrink.h), in pipeline order */
 static void s_head(struct nk_context *ctx, const char *t) { nk_layout_row_dynamic(ctx, 22, 1); nk_label_colored(ctx, t, NK_TEXT_LEFT, GOLD); }
